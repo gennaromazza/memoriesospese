@@ -2205,7 +2205,13 @@ export default function BookingsManager({
           </Alert>
         )}
         {!upcomingBooking && bookings.length > 0 && (
-          <p className="text-sm text-gray-600" data-testid="no-upcoming-shooting">
+          <p
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className="text-sm text-gray-600"
+            data-testid="no-upcoming-shooting"
+          >
             Nessun appuntamento futuro visibile con i filtri correnti.
           </p>
         )}

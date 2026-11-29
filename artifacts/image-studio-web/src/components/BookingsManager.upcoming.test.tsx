@@ -331,13 +331,24 @@ describe("BookingsManager — prossimo shooting aggiornato", () => {
       await screen.findByTestId("next-shooting-summary");
       expect(screen.queryByTestId("no-upcoming-shooting")).toBeNull();
 
+      const focusedControl = screen.getByRole("button", { name: "Meno recenti prima" });
+      focusedControl.focus();
       act(() => onRows([{ ...future, stato }, past], false));
       await waitFor(() => {
         expect(screen.queryByTestId("next-shooting-summary")).toBeNull();
         expect(screen.getByTestId("no-upcoming-shooting").textContent)
           .toContain("Nessun appuntamento futuro visibile");
       });
+      const statusMessage = screen.getByTestId("no-upcoming-shooting");
+      expect(statusMessage.getAttribute("role")).toBe("status");
+      expect(statusMessage.getAttribute("aria-live")).toBe("polite");
+      expect(statusMessage.getAttribute("aria-atomic")).toBe("true");
+      expect(document.activeElement).toBe(focusedControl);
       expect(screen.getByTestId("booking-card-remaining-past")).toBeTruthy();
+
+      act(() => onRows([{ ...future, stato }, past], false));
+      expect(screen.getByTestId("no-upcoming-shooting")).toBe(statusMessage);
+      expect(document.activeElement).toBe(focusedControl);
     },
   );
 
