@@ -7476,6 +7476,9 @@ function publicOwnerOrder(order: any, assets?: any[]): any {
       ...(order.fulfillment?.deliveredAt
         ? { deliveredAt: order.fulfillment.deliveredAt }
         : {}),
+      ...(order.fulfillment?.deliveryRecord?.source === 'outside_platform'
+        ? { deliveredOutsideShop: true }
+        : {}),
       ...(order.fulfillment?.cancelledAt
         ? { cancelledAt: order.fulfillment.cancelledAt }
         : {}),

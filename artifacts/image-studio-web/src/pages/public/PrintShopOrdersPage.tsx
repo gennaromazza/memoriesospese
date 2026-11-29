@@ -39,7 +39,7 @@ import {
   printPaymentAmounts,
   printPaymentStatusLabel,
   formatPrintOrderDate,
-  PRINT_ORDER_STATUS_LABELS,
+  printOrderStatusLabel,
   printOrderStatusTone,
   printPaymentStatusTone,
 } from '@/features/print-shop/order-display';
@@ -202,7 +202,7 @@ export default function PrintShopOrdersPage() {
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
                             <h2 className="text-xl font-semibold">{order.orderNumber}</h2>
-                            <span className={`rounded-full border px-3 py-1 text-xs font-semibold ${printOrderStatusTone(status)}`}>{status === 'awaiting_payment' && order.printShop?.acceptedByStudio ? 'Accettato dallo studio · in attesa del pagamento' : shipping && status === 'ready_for_pickup' ? 'Pronto per la spedizione' : PRINT_ORDER_STATUS_LABELS[status]}</span>
+                            <span className={`rounded-full border px-3 py-1 text-xs font-semibold ${printOrderStatusTone(status)}`}>{status === 'awaiting_payment' && order.printShop?.acceptedByStudio ? 'Accettato dallo studio · in attesa del pagamento' : shipping && status === 'ready_for_pickup' ? 'Pronto per la spedizione' : printOrderStatusLabel(status, order.fulfillment?.deliveredOutsideShop)}</span>
                           </div>
                           <p className="mt-2 flex items-center gap-2 text-xs text-blue-gray/45"><Clock3 className="h-3.5 w-3.5" aria-hidden="true" /> {formatPrintOrderDate(order.createdAt)}</p>
                         </div>

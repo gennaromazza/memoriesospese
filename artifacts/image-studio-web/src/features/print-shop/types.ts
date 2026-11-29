@@ -118,6 +118,7 @@ export interface PrintShopOrderListItem extends PrintShopDraftOrder {
     method: PrintShopDeliveryMethod;
     status: PrintShopFulfillmentStatus;
     shippingAddress?: PrintShopPostalAddress;
+    deliveredOutsideShop?: boolean;
   };
   billingDetails?: PrintShopBillingDetails;
   printShop?: {

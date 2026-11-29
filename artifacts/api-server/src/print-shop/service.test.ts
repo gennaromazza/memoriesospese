@@ -3045,6 +3045,12 @@ describe('PrintShopService privacy, quotas and abuse guardrails', () => {
         ...internal.fulfillment,
         laboratory: { laboratoryId: 'lab-secret', laboratoryName: 'Costo Lab' },
         history: [{ by: 'admin@example.com', note: 'nota interna' }],
+        deliveryRecord: {
+          source: 'outside_platform',
+          note: 'Nota riservata della consegna',
+          recordedBy: 'autore-riservato@example.com',
+          audit: { correctionId: 'audit-riservato' },
+        },
       },
       printShop: {
         ...internal.printShop,
@@ -3068,10 +3074,15 @@ describe('PrintShopService privacy, quotas and abuse guardrails', () => {
       expect(serialized).not.toContain('supplierCosts');
       expect(serialized).not.toContain('estimatedMargin');
       expect(serialized).not.toContain('nota interna');
+      expect(serialized).not.toContain('Nota riservata della consegna');
+      expect(serialized).not.toContain('autore-riservato@example.com');
+      expect(serialized).not.toContain('audit-riservato');
       expect(serialized).not.toContain('ownerUid');
       expect(serialized).not.toContain('clienteId');
       expect(serialized).not.toContain('retention');
     }
+    expect(listed.fulfillment).toMatchObject({ deliveredOutsideShop: true });
+    expect(detail.fulfillment).toMatchObject({ deliveredOutsideShop: true });
     expect(JSON.stringify(detail)).not.toContain('private/storage');
     expect(JSON.stringify(detail)).not.toContain('private-sha');
     expect(JSON.stringify(detail)).not.toContain('claim-secret');

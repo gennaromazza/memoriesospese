@@ -14,6 +14,15 @@ export const PRINT_ORDER_STATUS_LABELS: Record<PrintShopFulfillmentStatus, strin
   cancelled: 'Annullato',
 };
 
+export function printOrderStatusLabel(
+  status: PrintShopFulfillmentStatus,
+  deliveredOutsideShop = false,
+): string {
+  return status === 'delivered' && deliveredOutsideShop
+    ? 'Consegnato fuori dal negozio online'
+    : PRINT_ORDER_STATUS_LABELS[status];
+}
+
 export const PRINT_PAYMENT_STATUS_LABELS: Record<PrintShopPaymentStatus | 'deferred', string> = {
   deferred: 'Pagamento alla consegna — da incassare',
   pending: 'Da pagare',
