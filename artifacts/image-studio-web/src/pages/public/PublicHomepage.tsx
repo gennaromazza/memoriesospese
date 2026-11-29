@@ -724,7 +724,7 @@ export default function PublicHomepage() {
                 <HomepageImage
                   src={storyImageUrl}
                   alt="Gennaro Mazzacane - Fotografo Professionista"
-                  frameClassName="aspect-[4/3] bg-cream/70"
+                  frameClassName="aspect-[3/4] bg-cream/70"
                 />
               </div>
             )}

@@ -49,7 +49,7 @@ async function expectAspectRatio(locator: Locator, ratio: number) {
   expect(Math.abs(bounds.width / bounds.height - ratio)).toBeLessThan(0.025);
 }
 
-async function expectContainedImage(frame: Locator, expectedOrientation: "landscape" | "portrait") {
+async function expectCoverImage(frame: Locator, expectedOrientation: "landscape" | "portrait") {
   const image = frame.locator("img").first();
   await expect(image).toHaveJSProperty("complete", true);
   const imageMetrics = await image.evaluate((element: HTMLImageElement) => ({
@@ -59,7 +59,7 @@ async function expectContainedImage(frame: Locator, expectedOrientation: "landsc
   }));
   expect(imageMetrics.naturalWidth).toBeGreaterThan(0);
   expect(imageMetrics.naturalHeight).toBeGreaterThan(0);
-  expect(imageMetrics.objectFit).toBe("contain");
+  expect(imageMetrics.objectFit).toBe("cover");
   if (expectedOrientation === "landscape") {
     expect(imageMetrics.naturalWidth).toBeGreaterThan(imageMetrics.naturalHeight);
   } else {
@@ -68,13 +68,16 @@ async function expectContainedImage(frame: Locator, expectedOrientation: "landsc
 }
 
 for (const viewport of viewports) {
-  test(`la Home mantiene foto intera e riquadri stabili su ${viewport.name}`, async ({ page }) => {
+  test(`la Home riempie i riquadri su ${viewport.name}`, async ({ page }) => {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     const networkConditions = await installImageNetworkConditions(page);
 
     await page.goto("/");
     const heroFrame = page.getByTestId("homepage-hero-image-frame");
     const campaignFrame = page.getByRole("img", { name: "Campagna con immagine verticale" });
+    const storyFrame = page.getByRole("img", {
+      name: "Gennaro Mazzacane - Fotografo Professionista",
+    });
     const portfolioGrid = page.locator('[class*="grid-cols-2"]').filter({
       has: page.getByRole("img", { name: "Portfolio landscape - matrimonio" }),
     }).first();
@@ -90,21 +93,25 @@ for (const viewport of viewports) {
 
     await expect(heroFrame.locator('img[alt="Slideshow landscape"]')).toBeVisible();
     await expect(campaignFrame).toBeVisible();
+    await expect(storyFrame).toBeAttached();
     await expect(landscapePortfolioFrame).toBeAttached();
     await expect(portraitPortfolioFrame).toBeAttached();
     await expect(portfolioGrid).toBeAttached();
 
     await expectAspectRatio(heroFrame, 3 / 2);
+    await expectAspectRatio(storyFrame, 3 / 4);
     await expectAspectRatio(landscapePortfolioFrame, 1);
     await expectAspectRatio(portraitPortfolioFrame, 1);
     await expectAspectRatio(unavailablePortfolioFrame, 1);
     await expectAspectRatio(campaignFrame, viewport.width < 640 ? 4 / 3 : 16 / 7);
 
-    await expectContainedImage(heroFrame, "landscape");
+    await expectCoverImage(heroFrame, "landscape");
+    await storyFrame.scrollIntoViewIfNeeded();
+    await expectCoverImage(storyFrame, "portrait");
     await landscapePortfolioFrame.scrollIntoViewIfNeeded();
-    await expectContainedImage(landscapePortfolioFrame, "landscape");
+    await expectCoverImage(landscapePortfolioFrame, "landscape");
     await portraitPortfolioFrame.scrollIntoViewIfNeeded();
-    await expectContainedImage(portraitPortfolioFrame, "portrait");
+    await expectCoverImage(portraitPortfolioFrame, "portrait");
     await unavailablePortfolioFrame.scrollIntoViewIfNeeded();
     await expect(unavailablePortfolioFrame.getByText("Immagine non disponibile")).toBeVisible();
 
@@ -114,7 +121,7 @@ for (const viewport of viewports) {
     const campaignFrameBeforeLoad = await box(campaignFrame);
     const campaignButtonBeforeLoad = await box(campaignButton);
     await expect(campaignFrame.locator("img")).toHaveJSProperty("complete", true);
-    await expectContainedImage(campaignFrame, "portrait");
+    await expectCoverImage(campaignFrame, "portrait");
     const campaignFrameAfterLoad = await box(campaignFrame);
     const campaignButtonAfterLoad = await box(campaignButton);
 

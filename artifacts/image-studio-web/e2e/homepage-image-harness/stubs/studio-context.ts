@@ -9,6 +9,7 @@ export function useStudio() {
       email: "",
       whatsapp: "",
       socialLinks: {},
+      storyImageUrl: "/images/print-service/travel-polaroid-prints.jpg",
       homepageContent: DEFAULT_HOMEPAGE_CONTENT,
       quoteTheme: { primaryColor: "", secondaryColor: "" },
     },
