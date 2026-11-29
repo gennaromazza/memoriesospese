@@ -1,4 +1,4 @@
-import { useState, useEffect, useId } from "react";
+import { Fragment, useState, useEffect, useId } from "react";
 import { Link, useLocation } from "wouter";
 import { useStudio } from "../context/StudioContext";
 import { ChevronDown, LayoutDashboard, LogIn, LogOut, Menu, ShoppingBag, UserRound, X } from "lucide-react";
@@ -7,7 +7,7 @@ import { useLogout } from "../hooks/useLogout";
 import { useIsAdmin } from "../hooks/useIsAdmin";
 import { useFirebaseAuth } from "@/context/FirebaseAuthContext";
 import { Button } from "@/components/ui/button";
-import { getDiscoverGroups, getHeaderItems, getMobileItems } from "@/config/navigation";
+import { getDiscoverGroups, getHeaderItems, getMobileItems, getShopItems } from "@/config/navigation";
 import { useGiftShopAvailable } from "@/hooks/useGiftShopAvailable";
 import { useShopAvailable } from "@/hooks/useShopAvailable";
 import { usePrintShopAvailable } from "@/hooks/usePrintShopAvailable";
@@ -28,7 +28,9 @@ interface NavigationProps {
 export default function Navigation({ isAdminNav = false, galleryOwner, galleryCode }: NavigationProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isDiscoverOpen, setIsDiscoverOpen] = useState(false);
+  const [isShopMenuOpen, setIsShopMenuOpen] = useState(false);
   const discoverContentId = useId();
+  const shopContentId = useId();
   const [location, navigate] = useLocation();
   const { studioSettings } = useStudio();
   const { handleLogout } = useLogout();
@@ -172,6 +174,7 @@ export default function Navigation({ isAdminNav = false, galleryOwner, galleryCo
   const headerItems = getHeaderItems({ giftShop, shop });
   const mobileItems = getMobileItems({ giftShop, shop });
   const discoverGroups = getDiscoverGroups({ giftShop, shop, printShop });
+  const shopItems = getShopItems({ giftShop, shop, printShop });
 
   return (
     <nav className="fixed top-0 w-full z-50 bg-white/85 backdrop-blur-xl border-b border-sage/10 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
@@ -200,14 +203,63 @@ export default function Navigation({ isAdminNav = false, galleryOwner, galleryCo
             {headerItems.filter(i => !i.highlight).map((item) => {
               const className = "relative text-[15px] font-medium text-blue-gray/85 hover:text-sage px-3.5 py-2 rounded-full transition-colors duration-200";
 
-              return item.href.includes('#') ? (
-                <a key={item.href} href={createUrl(item.href)} className={className}>
+              const link = item.href.includes('#') ? (
+                <a href={createUrl(item.href)} className={className}>
                   {item.label}
                 </a>
               ) : (
-                <Link key={item.href} to={createUrl(item.href)} className={className}>
+                <Link to={createUrl(item.href)} className={className}>
                   {item.label}
                 </Link>
+              );
+
+              return (
+                <Fragment key={item.href}>
+                  {link}
+                  {item.href === '/blog' && shopItems.length > 0 && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          className="group inline-flex items-center gap-1 rounded-full px-3.5 py-2 text-[15px] font-medium text-blue-gray/85 outline-none transition-colors duration-200 hover:text-sage focus-visible:ring-2 focus-visible:ring-sage/40 data-[state=open]:bg-sage/10 data-[state=open]:text-dark-sage"
+                          aria-label="Apri il menu Shop online"
+                        >
+                          Shop online
+                          <ChevronDown className="h-4 w-4 transition-transform duration-200 group-data-[state=open]:rotate-180" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="start"
+                        sideOffset={12}
+                        className="w-[min(680px,calc(100vw-2rem))] rounded-3xl border-sage/15 bg-white/95 p-4 shadow-2xl backdrop-blur-xl"
+                      >
+                        <div className="grid gap-2 sm:grid-cols-3">
+                          {shopItems.map((item) => {
+                            const Icon = item.icon;
+                            return (
+                              <DropdownMenuItem key={item.href} asChild className="cursor-pointer rounded-2xl p-0 focus:bg-sage/10">
+                                <Link
+                                  to={createUrl(item.href)}
+                                  className="flex min-h-28 items-start gap-3 rounded-2xl bg-off-white/70 px-3 py-4 text-left outline-none"
+                                >
+                                  {Icon && (
+                                    <span className="mt-0.5 flex h-8 w-8 flex-none items-center justify-center rounded-xl bg-white text-dark-sage shadow-sm">
+                                      <Icon className="h-4 w-4" />
+                                    </span>
+                                  )}
+                                  <span>
+                                    <span className="block text-sm font-semibold text-blue-gray">{item.label}</span>
+                                    <span className="mt-1 block text-xs leading-relaxed text-blue-gray/55">{item.description}</span>
+                                  </span>
+                                </Link>
+                              </DropdownMenuItem>
+                            );
+                          })}
+                        </div>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </Fragment>
               );
             })}
             <DropdownMenu>
@@ -368,9 +420,8 @@ export default function Navigation({ isAdminNav = false, galleryOwner, galleryCo
               </>
             );
 
-            return item.href.includes('#') ? (
+            const link = item.href.includes('#') ? (
               <a
-                key={item.href}
                 href={createUrl(item.href)}
                 onClick={() => setIsMenuOpen(false)}
                 className={className}
@@ -379,13 +430,65 @@ export default function Navigation({ isAdminNav = false, galleryOwner, galleryCo
               </a>
             ) : (
               <Link
-                key={item.href}
                 to={createUrl(item.href)}
                 onClick={() => setIsMenuOpen(false)}
                 className={className}
               >
                 {content}
               </Link>
+            );
+
+            return (
+              <Fragment key={item.href}>
+                {link}
+                {item.href === '/blog' && shopItems.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      aria-expanded={isShopMenuOpen}
+                      aria-controls={shopContentId}
+                      data-testid="mobile-shop-menu-trigger"
+                      onClick={() => setIsShopMenuOpen((open) => !open)}
+                      className="flex w-full items-center justify-between rounded-xl px-4 py-3 text-left text-base font-medium text-blue-gray transition-colors duration-200 hover:bg-sage/5 hover:text-sage"
+                    >
+                      <span className="flex items-center gap-3">
+                        <ShoppingBag className="h-5 w-5 text-sage/70" aria-hidden="true" />
+                        Shop online
+                      </span>
+                      <ChevronDown className={`h-5 w-5 text-sage transition-transform duration-200 ${isShopMenuOpen ? 'rotate-180' : ''}`} />
+                    </button>
+                    <div
+                      id={shopContentId}
+                      data-testid="mobile-shop-content"
+                      hidden={!isShopMenuOpen}
+                      className="px-2 pb-2"
+                    >
+                      <div className="mt-1 rounded-2xl bg-off-white/80 p-2">
+                        {shopItems.map((shopItem) => {
+                          const Icon = shopItem.icon;
+                          return (
+                            <Link
+                              key={shopItem.href}
+                              to={createUrl(shopItem.href)}
+                              onClick={() => {
+                                setIsShopMenuOpen(false);
+                                setIsMenuOpen(false);
+                              }}
+                              className="flex items-start gap-3 rounded-xl px-3 py-2.5 text-blue-gray transition-colors hover:bg-white hover:text-sage"
+                            >
+                              {Icon && <Icon className="mt-0.5 h-4 w-4 flex-none text-sage" />}
+                              <span>
+                                <span className="block text-sm font-semibold">{shopItem.label}</span>
+                                <span className="mt-0.5 block text-xs leading-relaxed text-blue-gray/50">{shopItem.description}</span>
+                              </span>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </Fragment>
             );
           })}
           <button

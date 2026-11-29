@@ -54,6 +54,37 @@ function confirmPickupPayment() {
 }
 
 describe('DeferredPaymentPanel pickup payment flow', () => {
+  it('accepts an offline draft and records an already received studio payment in one request', async () => {
+    const onChanged = mountPanel();
+    vi.mocked(apiRequest).mockResolvedValue({ ok: true, json: async () => ({ order: { payment: { status: 'paid' } } }) } as Response);
+    fireEvent.click(screen.getByTestId('button-accept-and-collect'));
+    fireEvent.change(screen.getByTestId('input-deferred-note'), {
+      target: { value: 'Cliente presente in studio, incasso ricevuto.' },
+    });
+    expect((screen.getByTestId('button-confirm-deferred-action') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('checkbox-confirm-deferred'));
+    fireEvent.click(screen.getByTestId('button-confirm-deferred-action'));
+
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(1));
+    expect(apiRequest).toHaveBeenCalledWith(
+      'POST', '/api/print-shop/admin/orders/print-order/accept-and-collect',
+      expect.objectContaining({
+        note: 'Cliente presente in studio, incasso ricevuto.',
+        confirmed: true,
+        method: 'cash',
+        receivedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+        expectedQuoteFingerprint: 'quote-hash',
+        expectedSnapshotHash: 'snapshot-hash',
+        expectedTotalCents: 1500,
+      }),
+    );
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Ordine accettato e incasso registrato',
+      description: expect.stringContaining('15,00 €'),
+    }));
+  });
+
   it('requires a clear admin confirmation and performs acceptance before authorizing unpaid pickup', async () => {
     const onChanged = mountPanel();
     vi.mocked(apiRequest).mockResolvedValue({ ok: true, json: async () => ({ order: {} }) } as Response);

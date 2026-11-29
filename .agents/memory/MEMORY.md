@@ -69,6 +69,7 @@
 - [Mockup WebGL browser testing](mockup-webgl-browser-testing.md) — per i test mobile 3D in iframe, verificare area full-screen e hit dei controlli anche con mq-final e cambio orientamento.
 - [Fotolibri e invio stampa](photobook-print-dispatch.md) — blocco, trasferimento ed email sono stati distinti; invii dall’esito ambiguo richiedono verifica esplicita, mai retry automatico.
 - [Costo prodotti shop e privacy](shop-product-cost-privacy.md) — i costi unitari restano in dati admin-only, mai nei prodotti pubblici o nelle risposte cliente.
+- [Stima costi ordini stampe](print-order-cost-estimates.md) — se manca il costo storico, mostrare la stima ai costi attuali per formato e copie, senza riscrivere lo storico.
 - [Coupon e incassi confermati](print-coupon-payment-safety.md) — validare prima dell’incasso; dopo la conferma del provider riconciliare la prenotazione congelata, non le condizioni attuali.
 - [Testi promozionali coupon](coupon-promo-copy.md) — valorizzare il beneficio, indicare prezzo/sconto e inclusioni, e spiegare chiaramente dove inserire il codice.
 - [Consenso marketing e disiscrizioni](marketing-consent.md) — il titolare dichiara il consenso dei clienti; non riattivare chi si è disiscritto e richiedere conferma per la lista selezionata.

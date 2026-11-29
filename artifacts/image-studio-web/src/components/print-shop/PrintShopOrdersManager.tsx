@@ -913,7 +913,10 @@ export default function PrintShopOrdersManager() {
                               : 'Data non disponibile'}</p>
                           </td>
                           <td className="p-3 text-right tabular-nums">{euroFromCents(row.revenueCents)}</td>
-                          <td className="p-3 text-right tabular-nums">{optionalEuroFromCents(row.estimatedPrintCostCents)}</td>
+                          <td className="p-3 text-right tabular-nums">
+                            {optionalEuroFromCents(row.estimatedPrintCostCents)}
+                            {row.unitCostBasis === 'current_settings' && <p className="mt-1 text-xs text-amber-700">Stima ai costi attuali</p>}
+                          </td>
                           <td className="p-3 text-right tabular-nums">{optionalEuroFromCents(row.supplierCostCents)}</td>
                           <td className="p-3 text-right tabular-nums">{optionalEuroFromCents(row.paypalFeeCents)}</td>
                           <td className="p-3 text-right">
@@ -1042,7 +1045,7 @@ export default function PrintShopOrdersManager() {
                 <Card><CardContent className="p-4"><p className="text-xs text-stone-500">Pagamento</p><p className={`text-xl font-semibold ${printPaymentStatusTone(selectedOrder.payment?.status)}`}>{printPaymentStatusLabel(selectedOrder.payment?.status)}</p></CardContent></Card>
                 <Card><CardContent className="p-4"><p className="text-xs text-stone-500">Fotografie</p><p className="text-xl font-semibold">{selectedOrder.printShop?.assetCount || selectedOrder.assets?.length || 0}</p></CardContent></Card>
                 <Card><CardContent className="p-4"><p className="text-xs text-stone-500">Stampe totali</p><p className="text-xl font-semibold">{selectedOrder.printShop?.copyCount || 0}</p></CardContent></Card>
-                <Card><CardContent className="p-4"><p className="text-xs text-stone-500">Costo copie · stima</p><p className="text-xl font-semibold">{optionalEuroFromCents(selectedOrder.printShopFinancials?.estimatedPrintCostCents)}</p></CardContent></Card>
+                <Card><CardContent className="p-4"><p className="text-xs text-stone-500">Costo copie · {selectedOrder.printShopFinancials?.unitCostBasis === 'current_settings' ? 'stima ai costi attuali' : 'stima'}</p><p className="text-xl font-semibold">{optionalEuroFromCents(selectedOrder.printShopFinancials?.estimatedPrintCostCents)}</p></CardContent></Card>
                 <Card><CardContent className="p-4"><p className="text-xs text-stone-500">Laboratorio · consuntivo</p><p className="text-xl font-semibold">{optionalEuroFromCents(selectedOrder.printShopFinancials?.supplierCostCents)}</p></CardContent></Card>
                 <Card><CardContent className="p-4"><p className="text-xs text-stone-500">Commissione PayPal</p><p className="text-xl font-semibold">{optionalEuroFromCents(selectedOrder.printShopFinancials?.paypalFeeCents)}</p></CardContent></Card>
                 <Card>
@@ -1056,6 +1059,8 @@ export default function PrintShopOrdersManager() {
                 </Card>
               </div>
 
+              <DeferredPaymentPanel key={selectedOrder.id} ref={paymentPanelRef} order={selectedOrder} onChanged={invalidateOrder} />
+
               <section className="rounded-xl border p-4">
                 <h3 className="font-semibold text-stone-900">Dettaglio economico</h3>
                 <p className="mt-1 text-sm text-stone-600">
@@ -1066,6 +1071,9 @@ export default function PrintShopOrdersManager() {
                       ? ' · il margine usa una stima basata sui costi unitari salvati.'
                       : ''}
                 </p>
+                {selectedOrder.printShopFinancials?.unitCostBasis === 'current_settings' && (
+                  <p className="mt-3 text-sm text-amber-700">Per i costi mancanti nell’ordine, la stima usa il costo per copia attualmente configurato per ciascun formato. I dati storici non sono stati modificati.</p>
+                )}
                 {selectedOrder.printShopFinancials?.items?.length ? (
                   <div className="mt-3 divide-y rounded-lg border">
                     {selectedOrder.printShopFinancials.items.map((item, index) => (
@@ -1099,8 +1107,6 @@ export default function PrintShopOrdersManager() {
                   ? customerNotificationResend.variables
                   : null}
               />
-
-              <DeferredPaymentPanel key={selectedOrder.id} ref={paymentPanelRef} order={selectedOrder} onChanged={invalidateOrder} />
 
               <section className="rounded-xl border p-4">
                 <h3 className="font-semibold text-stone-900">Consegna e fatturazione</h3>

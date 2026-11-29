@@ -3518,7 +3518,7 @@ describe('PrintShopService privacy, quotas and abuse guardrails', () => {
 });
 
 describe('PrintShopService laboratory safety', () => {
-  it('keeps unit costs private and never backfills old orders from the current catalog', async () => {
+  it('estimates missing historical costs from current settings without persisting or exposing them publicly', async () => {
     const { db, service } = createService();
     const product = PRINT_SHOP_CATALOG.find(item => item.printSpec.pricing.model === 'tiered')!;
     seedProduct(db, product);
@@ -3542,13 +3542,64 @@ describe('PrintShopService laboratory safety', () => {
 
     expect(row).toMatchObject({
       revenueCents: 1000,
-      estimatedPrintCostCents: null,
-      productionCostCents: null,
-      marginCents: null,
-      marginStatus: 'incomplete',
+      estimatedPrintCostCents: 16,
+      unitCostBasis: 'current_settings',
+      productionCostCents: 16,
+      marginCents: 984,
+      marginStatus: 'estimated',
     });
-    expect(row?.missingReasons).toContain('Manca lo snapshot dei costi unitari alla data dell’ordine.');
+    expect(row?.missingReasons).toEqual([]);
     expect(db.value('printShopOrderFinancials/order_historical_cost')).toBeUndefined();
+    const detail = await service.adminOrder('order_historical_cost');
+    expect(detail.printShopFinancials).toMatchObject({
+      estimatedPrintCostCents: 16, unitCostBasis: 'current_settings',
+    });
+    expect(db.value('printShopOrderFinancials/order_historical_cost')).toBeUndefined();
+    expect(JSON.stringify(await service.ownerOrder(identity, 'order_historical_cost'))).not.toContain('unitCostCents');
+  });
+
+  it('multiplies current costs by copies, including packages, preserving known historical lines', async () => {
+    const { db, service } = createService();
+    const product = PRINT_SHOP_CATALOG.find(item => item.printSpec.pricing.model === 'tiered')!;
+    const first = { ...snapshotItem(['old_asset']), copyCount: 100 };
+    const second = { ...first, sku: 'PACKAGE-TEST', pricingModel: 'package', packageCount: 2, packageSize: 50 };
+    db.seed(`printShopUnitCosts/${product.sku}`, { unitCostCents: 16 });
+    db.seed('printShopUnitCosts/PACKAGE-TEST', { unitCostCents: 10 });
+    db.seed('orders/cost_quantities', baseOrder({
+      payment: { method: 'cash', status: 'paid', amountCents: 5000 },
+      fulfillment: { method: 'studio_pickup', status: 'ready_to_print' },
+      printShop: { ...baseOrder().printShop, items: [first, second], copyCount: 200 },
+    }));
+    db.seed('printShopOrderFinancials/cost_quantities', {
+      unitCostSnapshot: { complete: false, items: [
+        { sku: product.sku, productName: 'Stampa', copyCount: 100, unitCostCents: 5, lineCostCents: 500 },
+        { sku: 'PACKAGE-TEST', productName: 'Pacchetto', copyCount: 100, unitCostCents: null, lineCostCents: null },
+      ], totalCostCents: null },
+    });
+    const before = db.value('printShopOrderFinancials/cost_quantities');
+    expect((await service.adminPrintShopFinancialReport()).find(row => row.orderId === 'cost_quantities')).toMatchObject({
+      estimatedPrintCostCents: 1500, unitCostBasis: 'current_settings', copyCount: 200,
+      items: [
+        { copyCount: 100, unitCostCents: 5, lineCostCents: 500 },
+        { copyCount: 100, unitCostCents: 10, lineCostCents: 1000 },
+      ],
+    });
+    expect(db.value('printShopOrderFinancials/cost_quantities')).toEqual(before);
+  });
+
+  it.each([null, 0, 16])('handles missing, zero and configured current unit cost %s for 100 copies', async (cost) => {
+    const { db, service } = createService();
+    const product = PRINT_SHOP_CATALOG.find(item => item.printSpec.pricing.model === 'tiered')!;
+    if (cost !== null) db.seed(`printShopUnitCosts/${product.sku}`, { unitCostCents: cost });
+    db.seed('orders/cost_100', baseOrder({
+      payment: { method: 'cash', status: 'paid', amountCents: 2500 },
+      fulfillment: { method: 'studio_pickup', status: 'ready_to_print' },
+      printShop: { ...baseOrder().printShop, items: [{ ...snapshotItem(['photo']), copyCount: 100 }], copyCount: 100 },
+    }));
+    const row = (await service.adminPrintShopFinancialReport()).find(row => row.orderId === 'cost_100');
+    expect(row?.estimatedPrintCostCents).toBe(cost === null ? null : cost * 100);
+    expect(row?.marginCents).toBe(cost === null ? null : 2500 - cost * 100);
+    expect(db.value('printShopOrderFinancials/cost_100')).toBeUndefined();
   });
 
   it('does not treat a missing PayPal fee as zero', async () => {

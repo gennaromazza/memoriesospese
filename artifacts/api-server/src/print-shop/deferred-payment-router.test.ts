@@ -36,6 +36,7 @@ async function harness() {
       transfer: { status: 'pending' },
     })),
     acceptDraftManually: vi.fn(async () => ({ fulfillment: { status: 'awaiting_payment' } })),
+    acceptDraftAndCollectPayment: vi.fn(async () => ({ payment: { status: 'paid' } })),
     authorizeDeferredPayment: vi.fn(async () => ({ payment: { status: 'deferred' } })),
     restoreDeferredCandidate: vi.fn(async () => ({ payment: { status: 'pending' } })),
     collectDeferredPayment: vi.fn(async () => ({ payment: { status: 'paid' } })),
@@ -79,7 +80,7 @@ async function harness() {
 }
 
 describe('Deferred payment route boundaries', () => {
-  it.each(['accept-draft', 'deferred-payment', 'restore', 'collect'])('refuses anonymous and non-admin %s requests', async action => {
+  it.each(['accept-draft', 'accept-and-collect', 'deferred-payment', 'restore', 'collect'])('refuses anonymous and non-admin %s requests', async action => {
     const h = await harness();
     expect((await h.post(action, null, {})).status).toBe(401);
     expect((await h.post(action, 'customer', {})).status).toBe(403);
@@ -87,6 +88,7 @@ describe('Deferred payment route boundaries', () => {
     expect(h.service.restoreDeferredCandidate).not.toHaveBeenCalled();
     expect(h.service.collectDeferredPayment).not.toHaveBeenCalled();
     expect(h.service.acceptDraftManually).not.toHaveBeenCalled();
+    expect(h.service.acceptDraftAndCollectPayment).not.toHaveBeenCalled();
   });
   it.each(['deferred-payment', 'restore'])('requires explicit note and confirmation for %s', async action => {
     const h = await harness();
@@ -109,6 +111,28 @@ describe('Deferred payment route boundaries', () => {
     expect(h.service.acceptDraftManually).not.toHaveBeenCalled();
     expect((await h.post('accept-draft', 'admin', valid)).status).toBe(200);
     expect(h.service.acceptDraftManually).toHaveBeenCalledWith('test', 'admin@example.test', valid);
+  });
+  it('requires a complete quote, real receipt method, date and confirmation to accept and collect', async () => {
+    const h = await harness();
+    const valid = {
+      note: 'Incassato in studio', confirmed: true, method: 'cash',
+      receivedAt: '2026-10-03T09:00:00Z', expectedQuoteFingerprint: 'quote',
+      expectedSnapshotHash: 'snapshot', expectedTotalCents: 1500, lowResolutionConfirmed: true,
+    };
+    for (const body of [
+      {},
+      { ...valid, confirmed: false },
+      { ...valid, method: 'paypal' },
+      { ...valid, receivedAt: 'yesterday' },
+      { ...valid, expectedTotalCents: 0 },
+      { ...valid, expectedSnapshotHash: '' },
+      { ...valid, amountCents: 1 },
+    ]) {
+      expect((await h.post('accept-and-collect', 'admin', body)).status).toBe(400);
+    }
+    expect(h.service.acceptDraftAndCollectPayment).not.toHaveBeenCalled();
+    expect((await h.post('accept-and-collect', 'admin', valid)).status).toBe(200);
+    expect(h.service.acceptDraftAndCollectPayment).toHaveBeenCalledWith('test', 'admin@example.test', valid);
   });
   it('rejects fictitious PayPal, partial amounts and invalid receipt dates', async () => {
     const h = await harness();

@@ -225,6 +225,8 @@ export interface PrintShopOrderFinancialRecord {
   copyCount: number;
   items: readonly PrintShopOrderFinancialItem[];
   estimatedPrintCostCents: number | null;
+  /** Current settings are used only for missing historical costs, without persisting a backfill. */
+  unitCostBasis?: 'order_snapshot' | 'current_settings';
   supplierCostCents: number | null;
   supplierCostComplete: boolean;
   productionCostCents: number | null;

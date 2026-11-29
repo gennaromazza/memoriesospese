@@ -72,33 +72,13 @@ export const mainNavItems: NavItem[] = [
     mobileOrder: 2,
   },
   {
-    label: 'Idee regalo',
-    href: '/regala',
-    icon: Gift,
-    showInHeader: true,
-    showInFooter: true,
-    showInMobile: true,
-    mobileOrder: 3,
-    requires: 'giftShop',
-  },
-  {
-    label: 'Shop online',
-    href: '/online-shop',
-    icon: ShoppingBag,
-    showInHeader: true,
-    showInFooter: true,
-    showInMobile: true,
-    mobileOrder: 4,
-    requires: 'shop',
-  },
-  {
     label: 'Recensioni',
     href: '/#recensioni',
     icon: Star,
     showInHeader: true,
     showInFooter: true,
     showInMobile: true,
-    mobileOrder: 5,
+    mobileOrder: 3,
   },
   {
     label: 'Prenota una chiamata',
@@ -107,8 +87,36 @@ export const mainNavItems: NavItem[] = [
     showInHeader: true,
     showInFooter: false,
     showInMobile: true,
-    mobileOrder: 6,
+    mobileOrder: 4,
     highlight: true,
+  },
+];
+
+/** Destinazioni commerciali raccolte sotto un solo pulsante nel menu principale. */
+export const shopNavItems: DiscoverNavItem[] = [
+  {
+    label: 'Idee regalo',
+    href: '/regala',
+    icon: Gift,
+    description: 'Regala un’esperienza fotografica o una gift card.',
+    showInFooter: true,
+    requires: 'giftShop',
+  },
+  {
+    label: 'Stampe foto online',
+    href: '/stampa-foto-aversa',
+    icon: Printer,
+    description: 'Carica le immagini, configura e ordina le tue stampe.',
+    showInFooter: true,
+    requires: 'printShop',
+  },
+  {
+    label: 'Shop prodotti',
+    href: '/online-shop',
+    icon: ShoppingBag,
+    description: 'Scopri i prodotti disponibili nello shop online.',
+    showInFooter: true,
+    requires: 'shop',
   },
 ];
 
@@ -152,14 +160,6 @@ export const discoverNavGroups: DiscoverNavGroup[] = [
         icon: Sparkles,
         description: 'Configura il servizio del tuo matrimonio, a partire da 2.200 €.',
         showInFooter: true,
-      },
-      {
-        label: 'Stampa le tue foto',
-        href: '/stampa-foto-aversa',
-        icon: Printer,
-        description: 'Carica i JPG, configura, paga con PayPal e ritira in sede.',
-        showInFooter: true,
-        requires: 'printShop',
       },
       {
         label: 'Vision',
@@ -215,8 +215,11 @@ export const getHeaderItems = (availability: NavAvailability = {}) =>
   mainNavItems.filter(item => item.showInHeader && isAvailable(item, availability));
 export const getFooterItems = (availability: NavAvailability = {}) => [
   ...mainNavItems.filter(item => item.showInFooter && isAvailable(item, availability)),
+  ...shopNavItems.filter(item => item.showInFooter && isAvailable(item, availability)),
   ...discoverNavGroups.flatMap(group => group.items).filter(item => item.showInFooter && isAvailable(item, availability)),
 ];
+export const getShopItems = (availability: NavAvailability = {}) =>
+  shopNavItems.filter(item => isAvailable(item, availability));
 export const getDiscoverGroups = (availability: NavAvailability = {}) =>
   discoverNavGroups
     .map(group => ({ ...group, items: group.items.filter(item => isAvailable(item, availability)) }))

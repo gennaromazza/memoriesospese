@@ -3709,9 +3709,10 @@ export class PrintShopService {
     order: any,
     financial: any,
     shipments: readonly any[],
+    currentCosts: ReadonlyMap<string, number> = new Map(),
   ): PrintShopOrderFinancialRecord {
     const snapshot = financial?.unitCostSnapshot;
-    const snapshotItems: PrintShopOrderFinancialItem[] = Array.isArray(snapshot?.items)
+    let snapshotItems: PrintShopOrderFinancialItem[] = Array.isArray(snapshot?.items)
       ? snapshot.items.map((item: any) => ({
           sku: String(item.sku || ''),
           productName: String(item.productName || item.sku || ''),
@@ -3724,10 +3725,38 @@ export class PrintShopService {
             : null,
         }))
       : [];
-    const estimatedPrintCostCents = snapshot?.complete === true &&
+    let unitCostBasis: 'order_snapshot' | 'current_settings' = 'order_snapshot';
+    let estimatedPrintCostCents = snapshot?.complete === true &&
       Number.isSafeInteger(snapshot.totalCostCents) && snapshot.totalCostCents >= 0
       ? snapshot.totalCostCents
       : null;
+    if (estimatedPrintCostCents === null) {
+      const orderItems = Array.isArray(order.printShop?.items) ? order.printShop.items : [];
+      snapshotItems = orderItems.map((item: any, index: number) => {
+        const sku = normalizeCatalogSku(item.sku);
+        const historical = snapshotItems[index];
+        const quantity = item.pricingModel === 'package'
+          ? Number(item.packageCount || 1) * Number(item.packageSize || 1)
+          : Number(item.copyCount || (item.assignments || [])
+            .reduce((sum: number, assignment: any) => sum + Number(assignment.copies || 0), 0));
+        const copyCount = Number.isSafeInteger(quantity) && quantity > 0 ? quantity : 0;
+        if (historical?.sku === sku && historical.copyCount === copyCount &&
+          historical.unitCostCents !== null && historical.lineCostCents !== null) return historical;
+        const unitCostCents = currentCosts.get(sku) ?? null;
+        if (unitCostCents !== null) unitCostBasis = 'current_settings';
+        const cost = unitCostCents === null || !copyCount ? null : unitCostCents * copyCount;
+        return {
+          sku,
+          productName: String(item.productName || item.nome || sku),
+          copyCount,
+          unitCostCents,
+          lineCostCents: cost !== null && Number.isSafeInteger(cost) && cost >= 0 ? cost : null,
+        };
+      });
+      const total = snapshotItems.reduce((sum, item) => sum + (item.lineCostCents ?? 0), 0);
+      if (snapshotItems.length > 0 && snapshotItems.every(item => item.lineCostCents !== null) &&
+        Number.isSafeInteger(total)) estimatedPrintCostCents = total;
+    }
 
     const shipmentRows = shipments.filter(shipment => shipment?.orderId === orderId);
     const legacySupplierCosts = Array.isArray(order.printShop?.supplierCosts)
@@ -3780,7 +3809,7 @@ export class PrintShopService {
     const paid = ['paid', 'paid_action_required', 'partially_refunded', 'refunded']
       .includes(String(order.payment?.status || ''));
     const missingReasons: string[] = [];
-    if (!snapshot) {
+    if (!snapshot && estimatedPrintCostCents === null) {
       missingReasons.push('Manca lo snapshot dei costi unitari alla data dell’ordine.');
     } else if (estimatedPrintCostCents === null) {
       missingReasons.push('Uno o più costi unitari non erano configurati al momento dell’ordine.');
@@ -3810,7 +3839,7 @@ export class PrintShopService {
     if (isPaypal && paypalFeeStatus === 'unknown') {
       missingReasons.push('La commissione PayPal effettiva non è disponibile.');
     }
-    const marginComplete = paid && Boolean(snapshot) &&
+    const marginComplete = paid &&
       estimatedPrintCostCents !== null && productionCostCents !== null &&
       paypalFeeCents !== null;
     const marginCents = marginComplete
@@ -3839,6 +3868,7 @@ export class PrintShopService {
       copyCount,
       items: snapshotItems,
       estimatedPrintCostCents,
+      unitCostBasis,
       supplierCostCents,
       supplierCostComplete,
       productionCostCents,
@@ -3852,11 +3882,24 @@ export class PrintShopService {
     };
   }
 
+  private async currentPrintUnitCosts(): Promise<Map<string, number>> {
+    const snapshot = await this.deps.db.collection('printShopUnitCosts').get();
+    const costs = new Map<string, number>();
+    for (const doc of snapshot.docs) {
+      const data = doc.data();
+      if (Number.isSafeInteger(data?.unitCostCents) && data.unitCostCents >= 0) {
+        costs.set(normalizeCatalogSku(doc.id), data.unitCostCents);
+      }
+    }
+    return costs;
+  }
+
   async adminPrintShopFinancialReport(): Promise<PrintShopOrderFinancialRecord[]> {
-    const [ordersSnapshot, financialSnapshot, shipmentSnapshot] = await Promise.all([
+    const [ordersSnapshot, financialSnapshot, shipmentSnapshot, currentCosts] = await Promise.all([
       this.deps.db.collection('orders').where('orderType', '==', 'print_shop').get(),
       this.deps.db.collection('printShopOrderFinancials').get(),
       this.deps.db.collection('labShipments').where('sourceType', '==', 'print_shop').get(),
+      this.currentPrintUnitCosts(),
     ]);
     const financialByOrder = new Map(financialSnapshot.docs.map((doc: any) =>
       [doc.id, doc.data()]));
@@ -3876,6 +3919,7 @@ export class PrintShopService {
         doc.data(),
         financialByOrder.get(doc.id),
         shipments,
+        currentCosts,
       ))
       .sort((a: PrintShopOrderFinancialRecord, b: PrintShopOrderFinancialRecord) =>
         (Date.parse(b.date || '') || 0) - (Date.parse(a.date || '') || 0));
@@ -3910,13 +3954,14 @@ export class PrintShopService {
 
   async adminOrder(orderId: string): Promise<any> {
     const order = await this.requirePrintOrder(orderId);
-    const [assets, financialDoc, shipmentSnapshot] = await Promise.all([
+    const [assets, financialDoc, shipmentSnapshot, currentCosts] = await Promise.all([
       this.listAssets(orderId),
       this.deps.db.collection('printShopOrderFinancials').doc(orderId).get(),
       this.deps.db.collection('labShipments')
         .where('sourceType', '==', 'print_shop')
         .where('orderId', '==', orderId)
         .get(),
+      this.currentPrintUnitCosts(),
     ]);
     const shipments = shipmentSnapshot.docs.map((doc: any) => ({ id: doc.id, ...doc.data() }));
     const financials = this.buildPrintOrderFinancialRecord(
@@ -3924,6 +3969,7 @@ export class PrintShopService {
       order,
       financialDoc.exists ? financialDoc.data() : undefined,
       shipments,
+      currentCosts,
     );
     let reason = '';
     try {
@@ -4310,6 +4356,181 @@ export class PrintShopService {
         'financials.totalOrders': FieldValue.increment(1), updatedAt: now,
       });
     });
+    await this.sendCustomerNotificationBestEffort(orderId, 'payment_confirmed');
+    return this.adminOrder(orderId);
+  }
+
+  async acceptDraftAndCollectPayment(orderId: string, adminEmail: string, input: {
+    method: PrintShopManualPaymentMethod;
+    receivedAt: string;
+    note: string;
+    confirmed: boolean;
+    expectedQuoteFingerprint: string;
+    expectedSnapshotHash: string;
+    expectedTotalCents: number;
+    lowResolutionConfirmed?: boolean;
+  }): Promise<any> {
+    const note = requiredPaymentNote(input);
+    const now = this.now();
+    const receivedMillis = Date.parse(input.receivedAt);
+    if (!['cash', 'card', 'bank_transfer', 'other'].includes(input.method) ||
+      !Number.isFinite(receivedMillis) || receivedMillis > now.toMillis() ||
+      receivedMillis < Date.UTC(2000, 0, 1)) {
+      throw new PrintShopHttpError(400, 'invalid_receipt', 'Indica un metodo e una data di incasso valida, non futura.');
+    }
+
+    const initial = await this.requirePrintOrder(orderId);
+    const replay = (order: any) => {
+      const receipt = order?.payment?.manualReceipt;
+      if (!receipt) return false;
+      if (receipt.method !== input.method || receipt.note !== note ||
+        timestampMillis(receipt.receivedAt) !== receivedMillis) {
+        throw new PrintShopHttpError(409, 'receipt_already_recorded', 'L’incasso è già registrato: non verrà duplicato.');
+      }
+      return true;
+    };
+    if (replay(initial)) return this.adminOrder(orderId);
+    const assertExpected = (order: any) => {
+      if (!order || !Number.isSafeInteger(input.expectedTotalCents) || input.expectedTotalCents <= 0 ||
+        order.quoteFingerprint !== input.expectedQuoteFingerprint ||
+        order.totals?.totalCents !== input.expectedTotalCents ||
+        manualAcceptanceSnapshotHash(order) !== input.expectedSnapshotHash) {
+        throw new PrintShopHttpError(409, 'order_changed',
+          'Configurazione, prezzo o consegna sono cambiati: aggiorna il dettaglio e verifica nuovamente.');
+      }
+      if (order.printShop?.adminAcceptance) {
+        throw new PrintShopHttpError(409, 'order_already_accepted',
+          'L’ordine è già stato preso in carico: aggiorna il dettaglio prima di registrare l’incasso.');
+      }
+      if (!['draft', 'awaiting_payment'].includes(order.fulfillment?.status) ||
+        !['pending', 'failed', 'expired'].includes(order.payment?.status)) {
+        throw new PrintShopHttpError(409, 'manual_receipt_not_allowed',
+          'Questo ordine non è una bozza in attesa di incasso manuale. Aggiorna il dettaglio e riconcilia il pagamento.');
+      }
+    };
+    assertExpected(initial);
+    const paypalId = await this.deferredPaypalGuard(initial, true);
+    const orderRef = this.deps.db.collection('orders').doc(orderId);
+    const cashRef = this.deps.db.collection('cashMovements').doc(`print_manual_${hashId(orderId).slice(0, 32)}`);
+    const receivedAt = Timestamp.fromMillis(receivedMillis);
+
+    await this.deps.db.runTransaction(async (tx: any) => {
+      const doc = await tx.get(orderRef);
+      const order = doc.data();
+      if (replay(order)) return;
+      assertExpected(order);
+      await this.assertDeferredCandidate(tx, orderId, order, now, {
+        acceptingDraft: true,
+        lowResolutionConfirmed: input.lowResolutionConfirmed === true,
+      });
+      if (order.payment?.paypalOrderId !== paypalId) {
+        throw new PrintShopHttpError(409, 'order_changed', 'Il pagamento è cambiato: aggiorna il dettaglio.');
+      }
+
+      const [cashDoc, captures, client] = await Promise.all([
+        tx.get(cashRef),
+        tx.get(this.deps.db.collection('printShopPaymentCaptures').where('orderId', '==', orderId)),
+        order.clienteId ? tx.get(this.deps.db.collection('clienti').doc(order.clienteId)) : Promise.resolve(undefined),
+      ]);
+      if (cashDoc.exists || !captures.empty) {
+        throw new PrintShopHttpError(409, 'receipt_already_recorded', 'Esiste già un incasso: riconcilia il pagamento.');
+      }
+
+      // Snapshot, presa in carico, ordine e cassa vengono registrati nella stessa transazione.
+      await this.capturePrintUnitCostSnapshot(tx, orderId, order, now, {
+        method: input.method,
+        status: 'paid',
+        paypalFeeStatus: 'not_applicable',
+        paypalFeeCents: 0,
+      });
+
+      const amountCents = order.totals.totalCents;
+      const amount = centsToEuros(amountCents);
+      const by = normalizeRequiredEmail(adminEmail);
+      const snapshotHash = manualAcceptanceSnapshotHash(order);
+      const acceptance = {
+        version: 1,
+        source: 'offline_request',
+        acceptedAt: now,
+        by,
+        note,
+        quoteFingerprint: order.quoteFingerprint,
+        snapshotHash,
+        amountCents,
+        lowResolutionConfirmed: !!order.printShop?.qualityWarnings?.length,
+        recordId: hashId(`offline:${order.quoteFingerprint}:${snapshotHash}`),
+      };
+      const receipt = { method: input.method, receivedAt, recordedAt: now, by, note, amountCents };
+      const fromStatus = order.fulfillment.status;
+
+      tx.set(orderRef.collection('adminAcceptances').doc(acceptance.recordId), acceptance);
+      tx.update(orderRef, {
+        'printShop.adminAcceptance': acceptance,
+        'printShop.lowResolutionAccepted': true,
+        'printShop.lowResolutionAcceptedFingerprint': order.quoteFingerprint,
+        payment: {
+          ...order.payment,
+          method: input.method,
+          status: 'paid',
+          paidAt: receivedAt,
+          amountCents,
+          collectedCents: amountCents,
+          dueCents: 0,
+          paypalFeeStatus: 'not_applicable',
+          manualReceipt: receipt,
+        },
+        transactions: [...(order.transactions || []), {
+          tipo: 'saldo', importo: amount, metodo: input.method, data: receivedAt, note,
+          cashMovementId: cashRef.id, provider: 'manual', recordedBy: by,
+        }],
+        fulfillment: {
+          ...order.fulfillment,
+          status: 'submitted',
+          history: [
+            ...(order.fulfillment?.history || []),
+            { from: fromStatus, to: 'awaiting_payment', at: now, by, note, action: 'draft_accepted_manually' },
+            { from: 'awaiting_payment', to: 'submitted', at: now, by, note, amountCents,
+              action: 'manual_payment_collected' },
+          ],
+        },
+        retention: { status: 'production', assetRetentionDays: this.retentionDays },
+        'printRecovery.stoppedAt': now,
+        printRecoveryDueAt: FieldValue.delete(),
+        stato: 'in_lavorazione',
+        acconto: amount,
+        saldo: 0,
+        metodoPagamentoSaldo: input.method,
+        dataSaldo: receivedAt,
+        updatedAt: now,
+      });
+      tx.set(cashRef, {
+        tipo: 'entrata',
+        categoria: 'Vendita stampe online',
+        importo: amount,
+        descrizione: `Shop stampe ${order.orderNumber}`,
+        data: receivedAt,
+        metodoPagamento: input.method,
+        note,
+        orderId,
+        clienteId: order.clienteId || null,
+        origine: 'print_shop',
+        origineTema: 'print_shop',
+        origineRef: orderId,
+        sourceType: 'print_shop',
+        provider: 'manual',
+        createdBy: by,
+        createdAt: now,
+        updatedAt: now,
+      });
+      if (order.clienteId && client?.exists) {
+        tx.update(this.deps.db.collection('clienti').doc(order.clienteId), {
+          'financials.totalRevenue': FieldValue.increment(amount),
+          'financials.totalOrders': FieldValue.increment(1),
+          updatedAt: now,
+        });
+      }
+    });
+
     await this.sendCustomerNotificationBestEffort(orderId, 'payment_confirmed');
     return this.adminOrder(orderId);
   }

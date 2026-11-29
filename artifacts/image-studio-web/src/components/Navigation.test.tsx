@@ -11,6 +11,9 @@ const fixture = vi.hoisted(() => ({
   stateIndex: 0,
   setMenuOpen: vi.fn(),
   createUrl: vi.fn((path: string) => `/studio${path}`),
+  shopItems: [] as Array<{ label: string; href: string; description: string }>,
+  headerItems: [] as Array<{ label: string; href: string; highlight?: boolean }>,
+  mobileItems: [] as Array<{ label: string; href: string; highlight?: boolean }>,
 }));
 
 vi.mock("react", async importOriginal => {
@@ -55,8 +58,9 @@ vi.mock("@/lib/basePath", () => ({
 }));
 vi.mock("@/config/navigation", () => ({
   getDiscoverGroups: () => [],
-  getHeaderItems: () => [],
-  getMobileItems: () => [],
+  getHeaderItems: () => fixture.headerItems,
+  getMobileItems: () => fixture.mobileItems,
+  getShopItems: () => fixture.shopItems,
 }));
 vi.mock("./ui/dropdown-menu", () => ({
   DropdownMenu: "div",
@@ -74,6 +78,15 @@ function collectLinks(node: React.ReactNode): React.ReactElement<Record<string, 
   ];
 }
 
+function collectButtons(node: React.ReactNode): React.ReactElement<Record<string, any>>[] {
+  if (Array.isArray(node)) return node.flatMap(collectButtons);
+  if (!React.isValidElement<Record<string, any>>(node)) return [];
+  return [
+    ...(node.type === "button" ? [node] : []),
+    ...collectButtons(node.props.children),
+  ];
+}
+
 function accountAdminLinks() {
   return collectLinks(Navigation({})).filter(link =>
     String(link.props["data-testid"] || "").includes("account-admin-dashboard"),
@@ -88,6 +101,9 @@ describe("Navigation account admin dashboard link", () => {
     fixture.location = "/";
     fixture.user = { email: "admin@example.com", displayName: "Admin" };
     fixture.stateIndex = 0;
+    fixture.shopItems = [];
+    fixture.headerItems = [];
+    fixture.mobileItems = [];
     fixture.setMenuOpen.mockClear();
     fixture.createUrl.mockClear();
   });
@@ -135,6 +151,30 @@ describe("Navigation account admin dashboard link", () => {
     expect(links.map(link => link.props.to)).toContain("/studio/stampa-foto-aversa");
     expect(links.map(link => link.props.to)).toContain("/studio/online-shop");
     expect(links.map(link => link.props.to)).not.toContain("/studio/view/private-code");
+  });
+
+  it("groups gift cards, photo prints and the storefront under one Shop menu on desktop and mobile", () => {
+    fixture.headerItems = [
+      { label: "Portfolio", href: "/portfolio" },
+      { label: "Blog", href: "/blog" },
+      { label: "Recensioni", href: "/#recensioni" },
+    ];
+    fixture.mobileItems = [...fixture.headerItems];
+    fixture.shopItems = [
+      { label: "Idee regalo", href: "/regala", description: "Regala un’esperienza fotografica." },
+      { label: "Stampe foto online", href: "/stampa-foto-aversa", description: "Ordina le tue stampe." },
+      { label: "Shop prodotti", href: "/online-shop", description: "Scopri i prodotti disponibili." },
+    ];
+    const tree = Navigation({});
+    const links = collectLinks(tree);
+    const buttons = collectButtons(tree);
+
+    for (const href of ["/studio/regala", "/studio/stampa-foto-aversa", "/studio/online-shop"]) {
+      expect(links.filter(link => link.props.to === href)).toHaveLength(2);
+    }
+    expect(buttons.filter(button => button.props["aria-label"] === "Apri il menu Shop online")).toHaveLength(1);
+    expect(buttons.filter(button => button.props["data-testid"] === "mobile-shop-menu-trigger")).toHaveLength(1);
+    expect(buttons.some(button => button.props["aria-label"] === "Apri il menu Scopri")).toBe(true);
   });
 
   it("does not show unavailable storefronts in private-gallery navigation", () => {

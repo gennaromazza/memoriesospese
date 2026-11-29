@@ -20,5 +20,7 @@ export const modules: ModuleMap = {
   "./components/mockups/jobs-manager-list/Current.tsx": () => import("../components/mockups/jobs-manager-list/Current.tsx"),
   "./components/mockups/jobs-manager-list/Proposal.tsx": () => import("../components/mockups/jobs-manager-list/Proposal.tsx"),
   "./components/mockups/photobooks-dashboard/Current.tsx": () => import("../components/mockups/photobooks-dashboard/Current.tsx"),
-  "./components/mockups/photobooks-dashboard/Proposal.tsx": () => import("../components/mockups/photobooks-dashboard/Proposal.tsx")
+  "./components/mockups/photobooks-dashboard/Proposal.tsx": () => import("../components/mockups/photobooks-dashboard/Proposal.tsx"),
+  "./components/mockups/shop-navigation/Current.tsx": () => import("../components/mockups/shop-navigation/Current.tsx"),
+  "./components/mockups/shop-navigation/Proposal.tsx": () => import("../components/mockups/shop-navigation/Proposal.tsx")
 };

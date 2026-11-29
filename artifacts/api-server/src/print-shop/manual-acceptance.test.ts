@@ -14,6 +14,76 @@ async function setup() {
 }
 
 describe('Manual acceptance of an unconfirmed print draft', () => {
+  it('accepts a complete 15 €/50-print draft and records one real studio receipt atomically', async () => {
+    const f = await deferredFixture({ unconfirmed: true, copies: 50, unitPriceCents: 30 });
+    const draft = await f.service.adminOrder(f.orderId);
+    const input = {
+      note: 'Cliente presente, importo incassato in studio',
+      confirmed: true,
+      method: 'cash' as const,
+      receivedAt: '2026-10-03T09:00:00Z',
+      expectedQuoteFingerprint: draft.quoteFingerprint,
+      expectedSnapshotHash: draft.manualAcceptanceEligibility.snapshotHash,
+      expectedTotalCents: draft.totals.totalCents,
+    };
+    expect(draft.manualAcceptanceEligibility.canAccept).toBe(true);
+    expect(draft.totals.totalCents).toBe(1500);
+    await Promise.all([
+      f.service.acceptDraftAndCollectPayment(f.orderId, testAdmin, input),
+      f.service.acceptDraftAndCollectPayment(f.orderId, testAdmin, input),
+    ]);
+
+    const order = f.db.value(`orders/${f.orderId}`);
+    expect(order.printShop.adminAcceptance).toMatchObject({ source: 'offline_request', by: testAdmin });
+    expect(order.payment).toMatchObject({
+      status: 'paid',
+      method: 'cash',
+      amountCents: 1500,
+      collectedCents: 1500,
+      dueCents: 0,
+      manualReceipt: { method: 'cash', amountCents: 1500, by: testAdmin },
+    });
+    expect(order.fulfillment.status).toBe('submitted');
+    expect(order.fulfillment.history.filter((entry: any) => entry.action === 'draft_accepted_manually')).toHaveLength(1);
+    expect(order.fulfillment.history.filter((entry: any) => entry.action === 'manual_payment_collected')).toHaveLength(1);
+    expect(order.transactions).toHaveLength(1);
+    expect(f.db.countCollection('cashMovements')).toBe(1);
+    const cashEntries = await f.db.collection('cashMovements').where('orderId', '==', f.orderId).get();
+    expect(cashEntries.docs[0]?.data()).toMatchObject({
+      importo: 15,
+      metodoPagamento: 'cash',
+      origine: 'print_shop',
+    });
+    expect(f.db.value(`clienti/${order.clienteId}`).financials.totalRevenue).toBe(15);
+    expect(f.db.value(`printShopOrderFinancials/${f.orderId}`)).toMatchObject({
+      paymentStatus: 'paid',
+      paymentMethod: 'cash',
+    });
+    expect((await f.db.collection(`orders/${f.orderId}/adminAcceptances`).get()).docs).toHaveLength(1);
+    await expect(f.service.acceptDraftAndCollectPayment(f.orderId, testAdmin, {
+      ...input, method: 'card',
+    })).rejects.toMatchObject({ code: 'receipt_already_recorded' });
+    expect(f.db.countCollection('cashMovements')).toBe(1);
+  });
+
+  it('never accepts or records a studio receipt while PayPal is approved', async () => {
+    const f = await deferredFixture({ unconfirmed: true });
+    const draft = await f.service.adminOrder(f.orderId);
+    await f.db.collection('orders').doc(f.orderId).update({ 'payment.paypalOrderId': 'PAYPAL-DEFERRED-TEST' });
+    f.setProviderStatus('APPROVED');
+    await expect(f.service.acceptDraftAndCollectPayment(f.orderId, testAdmin, {
+      note: 'Non registrare un doppio pagamento',
+      confirmed: true,
+      method: 'cash',
+      receivedAt: '2026-10-03T09:00:00Z',
+      expectedQuoteFingerprint: draft.quoteFingerprint,
+      expectedSnapshotHash: draft.manualAcceptanceEligibility.snapshotHash,
+      expectedTotalCents: draft.totals.totalCents,
+    })).rejects.toMatchObject({ code: 'paypal_payment_unresolved' });
+    expect(f.db.value(`orders/${f.orderId}`).printShop.adminAcceptance).toBeUndefined();
+    expect(f.db.countCollection('cashMovements')).toBe(0);
+  });
+
   it('persists the 15 €/50 print offline draft as deferred, not collected, and permits lab preparation', async () => {
     const f = await deferredFixture({ unconfirmed: true, copies: 50, unitPriceCents: 30 });
     const draft = await f.service.adminOrder(f.orderId);

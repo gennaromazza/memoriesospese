@@ -34,7 +34,7 @@ export interface DeferredPanelOrder {
   deferredPaymentEligibility?: { canAuthorize?: boolean; canRestore?: boolean; reason?: string };
 }
 
-type Action = 'accept-draft' | 'accept-and-defer' | 'deferred-payment' | 'restore' | 'collect';
+type Action = 'accept-draft' | 'accept-and-defer' | 'accept-and-collect' | 'deferred-payment' | 'restore' | 'collect';
 
 export interface DeferredPaymentPanelHandle {
   openPaymentAction: () => void;
@@ -121,13 +121,13 @@ export const DeferredPaymentPanel = forwardRef<DeferredPaymentPanelHandle, {
     mutationFn: async () => {
       if (!action) throw new Error('Azione non selezionata');
       const body: Record<string, unknown> = { note: note.trim(), confirmed: true };
-      if (action === 'accept-draft' || action === 'accept-and-defer') {
+      if (action === 'accept-draft' || action === 'accept-and-defer' || action === 'accept-and-collect') {
         body.expectedQuoteFingerprint = order.quoteFingerprint;
         body.expectedSnapshotHash = manualEligibility?.snapshotHash;
         body.expectedTotalCents = total;
         body.lowResolutionConfirmed = qualityConfirmed;
       }
-      if (action === 'collect') {
+      if (action === 'collect' || action === 'accept-and-collect') {
         const date = new Date(receivedAt);
         if (Number.isNaN(date.getTime())) throw new Error('Inserisci una data di incasso valida');
         body.method = method;
@@ -157,9 +157,11 @@ export const DeferredPaymentPanel = forwardRef<DeferredPaymentPanelHandle, {
       toast({
         title: done === 'accept-draft' ? 'Ordine accettato dallo studio'
           : done === 'accept-and-defer' || done === 'deferred-payment' ? `Pagamento ${deferredPaymentLabel} autorizzato`
+          : done === 'accept-and-collect' ? 'Ordine accettato e incasso registrato'
           : done === 'restore' ? 'Ordine ripristinato' : 'Incasso registrato',
         description: done === 'accept-and-defer' || done === 'deferred-payment'
           ? `L’ordine può essere inviato al laboratorio. ${euro(total)} restano da incassare ${deferredPaymentLabel}.`
+          : done === 'accept-and-collect' ? `La presa in carico e l’incasso di ${euro(total)} sono stati registrati.`
           : done === 'restore' || done === 'accept-draft' ? 'Il pagamento alla consegna non è stato autorizzato: fallo dal pannello se serve.' : undefined,
       });
     },
@@ -174,13 +176,16 @@ export const DeferredPaymentPanel = forwardRef<DeferredPaymentPanelHandle, {
     onSettled: () => { submitting.current = false; acceptanceCompleted.current = false; },
   });
 
-  const actionAllowed = action === 'accept-draft' || action === 'accept-and-defer' ? canAccept : action === 'deferred-payment' ? canAuthorize
+  const actionAllowed = action === 'accept-draft' || action === 'accept-and-defer' || action === 'accept-and-collect' ? canAccept : action === 'deferred-payment' ? canAuthorize
     : action === 'restore' ? canRestore : action === 'collect' ? canCollect : false;
-  const canSubmit = actionAllowed && note.trim().length > 0 && confirmed && !mutation.isPending && (action !== 'collect' || !!receivedAt) &&
-    (!['accept-draft', 'accept-and-defer'].includes(action || '') || !manualEligibility?.requiresLowResolutionConfirmation || qualityConfirmed);
+  const canSubmit = actionAllowed && note.trim().length > 0 && confirmed && !mutation.isPending &&
+    (!['collect', 'accept-and-collect'].includes(action || '') || !!receivedAt) &&
+    (!['accept-draft', 'accept-and-defer', 'accept-and-collect'].includes(action || '') ||
+      !manualEligibility?.requiresLowResolutionConfirmation || qualityConfirmed);
   const titles: Record<Action, string> = {
     'accept-draft': 'Accettare l’ordine su richiesta del cliente?',
     'accept-and-defer': `Accettare l’ordine e autorizzare il pagamento ${deferredPaymentLabel}?`,
+    'accept-and-collect': 'Accettare l’ordine e registrare l’incasso?',
     'deferred-payment': 'Autorizzare il pagamento alla consegna?',
     restore: 'Ripristinare l’ordine annullato?',
     collect: 'Registrare l’incasso completo',
@@ -195,7 +200,10 @@ export const DeferredPaymentPanel = forwardRef<DeferredPaymentPanelHandle, {
         </div>
         <div className="flex flex-wrap gap-2">
           {canAccept && <>
-            <Button onClick={() => setAction('accept-and-defer')} data-testid="button-accept-and-defer">
+            <Button onClick={() => setAction('accept-and-collect')} data-testid="button-accept-and-collect">
+              Accetta e registra incasso in studio
+            </Button>
+            <Button variant="outline" onClick={() => setAction('accept-and-defer')} data-testid="button-accept-and-defer">
               Accetta e autorizza pagamento {deferredPaymentLabel}
             </Button>
             <Button data-payment-next variant="outline" onClick={() => setAction('accept-draft')} data-testid="button-accept-draft">Accetta ordine senza autorizzare il ritiro</Button>
@@ -206,7 +214,7 @@ export const DeferredPaymentPanel = forwardRef<DeferredPaymentPanelHandle, {
         </div>
       </div>
       {canAccept && <p className="mt-3 rounded-lg bg-blue-50 p-3 text-sm text-blue-900" data-testid="manual-acceptance-help">
-        Il cliente non ha confermato online? Se ti ha chiesto le stampe per telefono o fuori dal sito, verifica il riepilogo e accetta l’ordine manualmente. Poi puoi autorizzare il pagamento alla consegna.
+        Se il cliente ti ha chiesto le stampe fuori dal sito, verifica il riepilogo. Puoi registrare subito un incasso già ricevuto in studio oppure autorizzare il pagamento al ritiro senza segnalarlo come incassato.
       </p>}
       {acceptance && <p className="mt-3 rounded-lg bg-blue-50 p-3 text-sm text-blue-900" data-testid="text-admin-acceptance">
         Ordine accettato dallo studio il {fmt(acceptance.acceptedAt)}{acceptance.by ? ` da ${acceptance.by}` : ''} su richiesta ricevuta fuori dal sito.{acceptance.note ? ` Nota: ${acceptance.note}` : ''} Non è una conferma online del cliente.
@@ -248,6 +256,7 @@ export const DeferredPaymentPanel = forwardRef<DeferredPaymentPanelHandle, {
             <DialogDescription>
               {action === 'accept-draft' && `Prendi in carico la configurazione salvata per ${euro(total)} su richiesta ricevuta fuori dal sito. Non registri consensi online del cliente, incassi o un’autorizzazione alla produzione senza pagamento.`}
               {action === 'accept-and-defer' && `Prendi in carico la richiesta ricevuta fuori dal sito e autorizzi la produzione con pagamento ${deferredPaymentLabel}. Non viene registrato alcun incasso: ${euro(total)} resteranno da riscuotere.`}
+              {action === 'accept-and-collect' && `Prendi in carico la richiesta ricevuta fuori dal sito e registra l’intero importo di ${euro(total)} già incassato. La registrazione aggiorna anche la cassa: procedi solo se il pagamento è stato davvero ricevuto.`}
               {action === 'deferred-payment' && `L’ordine ${order.orderNumber || ''} entra in produzione senza pagamento online. Il totale di ${euro(total)} resta da incassare e non conta come incassato.`}
               {action === 'restore' && 'Il ripristino è separato dall’autorizzazione: non autorizza il pagamento alla consegna in automatico.'}
               {action === 'collect' && `Registra l’incasso completo di ${euro(total)} ricevuto fuori da PayPal.`}
@@ -259,13 +268,13 @@ export const DeferredPaymentPanel = forwardRef<DeferredPaymentPanelHandle, {
               {acceptance && ' Ordine già accettato dallo studio: non ripetere l’accettazione.'}
               {!actionAllowed && ` ${paymentNextStep(order).explanation || 'Operazione non più disponibile. Chiudi e verifica il riepilogo aggiornato.'}`}
             </p>}
-            {(action === 'accept-draft' || action === 'accept-and-defer') && <div className="rounded-lg border p-3 text-sm" data-testid="manual-acceptance-summary">
+            {(action === 'accept-draft' || action === 'accept-and-defer' || action === 'accept-and-collect') && <div className="rounded-lg border p-3 text-sm" data-testid="manual-acceptance-summary">
               <p className="font-medium">Configurazione da verificare · {euro(total)}</p>
               <ul className="mt-2 space-y-1">{order.printShop?.items?.map((item, index) => <li key={index}>
                 {item.productName || item.sku} · {item.formatLabel} · {item.finish === 'matte' ? 'Opaca' : item.finish === 'glossy' ? 'Lucida' : item.finish} · {item.copyCount ?? item.assignments?.reduce((sum, assignment) => sum + assignment.copies, 0) ?? 0} copie
               </li>)}</ul>
             </div>}
-            {action === 'collect' && (
+            {(action === 'collect' || action === 'accept-and-collect') && (
               <>
                 <div>
                   <Label>Metodo di incasso</Label>
@@ -277,7 +286,7 @@ export const DeferredPaymentPanel = forwardRef<DeferredPaymentPanelHandle, {
                   </Select>
                 </div>
                 <div>
-                  <Label htmlFor="collect-received-at">Data e ora di incasso</Label>
+                  <Label htmlFor="collect-received-at">Data e ora di incasso ricevuto</Label>
                   <Input id="collect-received-at" type="datetime-local" value={receivedAt} max={localInput()} onChange={(event) => setReceivedAt(event.target.value)} />
                 </div>
               </>
@@ -291,12 +300,13 @@ export const DeferredPaymentPanel = forwardRef<DeferredPaymentPanelHandle, {
               <span>
                 {action === 'accept-draft' && 'Confermo la richiesta del cliente ricevuta fuori dal sito e di avere verificato foto, formati, quantità, consegna e importo.'}
                 {action === 'accept-and-defer' && `Confermo la richiesta del cliente, la verifica dell’ordine da ${euro(total)} e l’autorizzazione a pagare ${deferredPaymentLabel}. Non ho ancora incassato questo importo.`}
+                {action === 'accept-and-collect' && `Confermo la richiesta del cliente, di avere verificato foto, formati, quantità, consegna e importo di ${euro(total)}, e di aver già incassato l’intera somma in studio con ${MANUAL_PAYMENT_METHOD_LABELS[method] || method}.`}
                 {action === 'deferred-payment' && `Confermo di autorizzare il pagamento alla consegna per ${euro(total)}.`}
                 {action === 'restore' && 'Confermo il ripristino dell’ordine annullato.'}
                 {action === 'collect' && `Confermo di aver incassato l’intero importo di ${euro(total)}.`}
               </span>
             </label>
-            {(action === 'accept-draft' || action === 'accept-and-defer') && manualEligibility?.requiresLowResolutionConfirmation && <label className="flex items-start gap-2 text-sm">
+            {(action === 'accept-draft' || action === 'accept-and-defer' || action === 'accept-and-collect') && manualEligibility?.requiresLowResolutionConfirmation && <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" checked={qualityConfirmed} onChange={event => setQualityConfirmed(event.target.checked)} data-testid="checkbox-accept-low-resolution" />
               <span>Ho verificato le segnalazioni di bassa risoluzione e confermo di procedere con queste fotografie.</span>
             </label>}
@@ -309,7 +319,9 @@ export const DeferredPaymentPanel = forwardRef<DeferredPaymentPanelHandle, {
               mutation.mutate();
             }} disabled={!canSubmit} data-testid="button-confirm-deferred-action">
               {mutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {action === 'accept-and-defer' ? 'Conferma pagamento al ritiro' : 'Conferma'}
+              {action === 'accept-and-defer' ? 'Conferma pagamento al ritiro'
+                : action === 'accept-and-collect' || action === 'collect' ? 'Conferma incasso'
+                : 'Conferma'}
             </Button>
           </DialogFooter>
         </DialogContent>

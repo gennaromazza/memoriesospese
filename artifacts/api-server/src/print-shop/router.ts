@@ -261,6 +261,12 @@ const manualReceiptSchema = paymentAuthorizationSchema.extend({
   method: z.enum(['cash', 'card', 'bank_transfer', 'other']),
   receivedAt: z.iso.datetime({ offset: true }),
 }).strict();
+const acceptAndCollectSchema = manualReceiptSchema.extend({
+  expectedQuoteFingerprint: z.string().min(1).max(128),
+  expectedSnapshotHash: z.string().min(1).max(128),
+  expectedTotalCents: z.number().int().positive(),
+  lowResolutionConfirmed: z.boolean().optional(),
+}).strict();
 const outsidePlatformDeliverySchema = z.object({
   confirmed: z.literal(true),
   note: z.string().trim().min(1).max(500),
@@ -712,6 +718,11 @@ export function createPrintShopRouter(
   router.post('/admin/orders/:orderId/accept-draft', auth, admin, route(async (req: any, res) => {
     res.json({ order: await deps.service.acceptDraftManually(
       req.params.orderId, req.user.email, manualAcceptanceSchema.parse(req.body),
+    ) });
+  }));
+  router.post('/admin/orders/:orderId/accept-and-collect', auth, admin, route(async (req: any, res) => {
+    res.json({ order: await deps.service.acceptDraftAndCollectPayment(
+      req.params.orderId, req.user.email, acceptAndCollectSchema.parse(req.body),
     ) });
   }));
   router.post('/admin/orders/:orderId/deferred-payment', auth, admin, route(async (req: any, res) => {
