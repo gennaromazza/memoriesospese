@@ -42,6 +42,15 @@ import {
 } from "@/lib/bookings";
 import { getAllCampaigns } from "@/lib/booking-campaigns";
 import { BOOKINGS_SCREEN_ORDERS_KEY, BOOKINGS_SCREEN_ORDERS_STALE_MS } from "@/lib/bookings-screen-prefetch";
+import {
+  getInitialBookingFilters,
+  isCampaignFilterAvailable,
+  isSavedCampaignPreferenceAvailable,
+  readSavedBookingFilters,
+  resetBookingFilters,
+  saveBookingFilters,
+  SAVED_BOOKING_FILTERS_KEY,
+} from "@/lib/booking-filter-preferences";
 import { getClienteByEmail } from "@/lib/clienti";
 import {
   getAllOrdersUnreconciled,
@@ -275,46 +284,22 @@ export default function BookingsManager({
   const [, navigate] = useLocation();
   const searchParams = useSearch();
 
-  const SAVED_FILTERS_KEY = 'bookingsManagerSavedFilters';
-
   const getSavedFilters = useCallback(() => {
-    try {
-      const saved = localStorage.getItem(SAVED_FILTERS_KEY);
-      return saved ? JSON.parse(saved) : null;
-    } catch { return null; }
+    return typeof localStorage === 'undefined' ? null : readSavedBookingFilters(localStorage);
   }, []);
 
   const [hasSavedFilters, setHasSavedFilters] = useState(() => {
-    try { return !!localStorage.getItem(SAVED_FILTERS_KEY); } catch { return false; }
+    try { return typeof localStorage !== 'undefined' && localStorage.getItem(SAVED_BOOKING_FILTERS_KEY) !== null; }
+    catch { return false; }
   });
 
   // Helper per leggere i query params iniziali (con fallback a filtri salvati)
   const getInitialParams = useCallback(() => {
-    const params = new URLSearchParams(searchParams);
-    const hasUrlParams = params.has("stato") || params.has("time") || params.has("workflow") || params.has("selection");
-    const saved = !hasUrlParams ? getSavedFilters() : null;
-    const parsedPage = parseInt(params.get("page") || "1", 10);
-    return {
-      stato: params.get("stato") || saved?.stato || "all",
-      search: params.get("search") || "",
-      time:
-        (params.get("time") as
-          | "all"
-          | "upcoming"
-          | "past"
-          | "today"
-          | "tomorrow"
-          | "next-week"
-          | "next-month") || saved?.time || "all",
-      workflow: params.get("workflow") || saved?.workflow || "all",
-      selection: (params.get("selection") as "all" | "approved") || saved?.selection || "all",
-      campaign: saved?.campaign || "active",
-      sortDir: saved?.sortDir || "desc",
-      page: isNaN(parsedPage) || parsedPage < 1 ? 1 : parsedPage,
-    };
+    return getInitialBookingFilters(searchParams, getSavedFilters());
   }, [searchParams]);
 
   const initialParams = getInitialParams();
+  const initialParamsRef = useRef(initialParams);
 
   const [selectedStato, setSelectedStato] = useState<string>(
     initialParams.stato,
@@ -372,6 +357,7 @@ export default function BookingsManager({
   >(initialParams.time);
   // Filtro campagne: "active" = solo campagne attive (default), "all" = tutte, o ID specifico
   const [campaignFilter, setCampaignFilter] = useState<string>(initialParams.campaign);
+  const [campaignFilterNotice, setCampaignFilterNotice] = useState<string | null>(null);
   const [selectionFilter, setSelectionFilter] = useState<"all" | "approved">(
     initialParams.selection,
   );
@@ -384,6 +370,7 @@ export default function BookingsManager({
   const [sortDirection, setSortDirection] = useState<"desc" | "asc">(initialParams.sortDir as "desc" | "asc");
   const ITEMS_PER_PAGE_GROUPS = 5;
   const campaignAutoSelectDoneRef = useRef(false);
+  const campaignFallbackHandledRef = useRef(false);
 
   // Sincronizza filtri con URL (senza ricaricare la pagina)
   const updateUrlParams = useCallback(
@@ -402,8 +389,10 @@ export default function BookingsManager({
           (key === "time" && strValue === "upcoming") ||
           (key === "workflow" && strValue === "all") ||
           (key === "selection" && strValue === "all") ||
+          (key === "campaign" && strValue === "active") ||
           (key === "page" && strValue === "1");
 
+        if (key === "campaign") params.delete("campagna");
         if (isDefault) {
           params.delete(key);
         } else {
@@ -536,6 +525,43 @@ export default function BookingsManager({
   }, [campaigns]);
 
   useEffect(() => {
+    if (!campaignsLoaded || campaignFallbackHandledRef.current) return;
+
+    if (initialParamsRef.current.campaignFromUrl !== null) {
+      if (isCampaignFilterAvailable(campaignFilter, campaigns)) return;
+      campaignFallbackHandledRef.current = true;
+      campaignAutoSelectDoneRef.current = true;
+      setCampaignFilter('active');
+      setCampaignFilterNotice(
+        'La campagna indicata nel link non è più disponibile. Mostro le campagne attive; la preferenza salvata non è stata modificata.',
+      );
+      return;
+    }
+
+    if (initialParamsRef.current.hasExplicitFilters || !hasSavedFilters) return;
+    const saved = getSavedFilters();
+    if (!saved?.campaign || saved.campaign !== campaignFilter) return;
+    if (isSavedCampaignPreferenceAvailable(saved.campaign, campaigns)) return;
+
+    campaignFallbackHandledRef.current = true;
+    campaignAutoSelectDoneRef.current = true;
+    setCampaignFilter('active');
+    setCampaignFilterNotice(
+      'La campagna salvata non è più attiva o disponibile. Ho ripristinato le campagne attive; puoi scegliere e salvare una nuova campagna.',
+    );
+    if (saved && saved.campaign === campaignFilter) {
+      saveBookingFilters(localStorage, { ...saved, campaign: 'active' });
+    }
+  }, [
+    campaigns,
+    campaignsLoaded,
+    campaignFilter,
+    getSavedFilters,
+    hasSavedFilters,
+    initialParamsRef,
+  ]);
+
+  useEffect(() => {
     if (pendingOrderBookingId && allBookings.length > 0) {
       const booking = allBookings.find(b => b.id === pendingOrderBookingId);
       if (booking) {
@@ -592,6 +618,7 @@ export default function BookingsManager({
       time: timeFilter,
       workflow: workflowFilter,
       selection: selectionFilter,
+      campaign: campaignFilter,
       page: currentPage,
     });
   }, [
@@ -600,6 +627,7 @@ export default function BookingsManager({
     timeFilter,
     workflowFilter,
     selectionFilter,
+    campaignFilter,
     currentPage,
     updateUrlParams,
   ]);
@@ -1813,6 +1841,8 @@ export default function BookingsManager({
                   value={campaignFilter}
                   onOpenChange={(open) => { if (open) setFullScope(true); }}
                   onValueChange={(value) => {
+                    campaignFallbackHandledRef.current = true;
+                    setCampaignFilterNotice(null);
                     setCampaignFilter(value);
                     setCurrentPage(1);
                   }}
@@ -2015,7 +2045,7 @@ export default function BookingsManager({
                         campaign: campaignFilter,
                         sortDir: sortDirection,
                       };
-                      localStorage.setItem(SAVED_FILTERS_KEY, JSON.stringify(filters));
+                      saveBookingFilters(localStorage, filters);
                       setHasSavedFilters(true);
                       toast({
                         title: 'Filtri salvati',
@@ -2032,17 +2062,21 @@ export default function BookingsManager({
                       size="default"
                       className="h-10 text-gray-500 hover:text-red-600"
                       onClick={() => {
-                        localStorage.removeItem(SAVED_FILTERS_KEY);
+                        resetBookingFilters(localStorage);
                         setHasSavedFilters(false);
                         setSelectedStato("all");
+                        setSearchQuery("");
                         setTimeFilter("all");
                         setWorkflowFilter("all");
                         setSelectionFilter("all");
                         setCampaignFilter("active");
+                        setCampaignFilterNotice(null);
                         setSortDirection("desc");
+                        setCurrentPage(1);
+                        campaignAutoSelectDoneRef.current = true;
                         toast({
                           title: 'Filtri resettati',
-                          description: 'I filtri salvati sono stati rimossi.',
+                          description: 'La campagna predefinita salvata è stata rimossa.',
                         });
                       }}
                     >
@@ -2095,6 +2129,11 @@ export default function BookingsManager({
         <BookingPaymentCheckouts userId={user?.uid || ''} existingIds={(allBookings || []).map(b => b.id!)}
           campaignFilter={campaignFilter} activeCampaignIds={(campaigns || []).filter(c => c.attiva).map(c => c.id!)}
           statusFilter={selectedStato} search={searchQuery} />
+        {campaignFilterNotice && (
+          <Alert data-testid="campaign-filter-notice">
+            <AlertDescription>{campaignFilterNotice}</AlertDescription>
+          </Alert>
+        )}
         {/* Lista prenotazioni */}
         {isLoading ? (
           <Card>
@@ -2110,10 +2149,15 @@ export default function BookingsManager({
                 Nessuna prenotazione trovata
               </p>
               <p className="text-sm mt-2">
-                {selectedStato === "all"
+                {campaignFilter !== "active" && campaignFilter !== "all" && campaigns.find((campaign) => campaign.id === campaignFilter && !campaign.attiva)
+                  ? `La campagna "${campaigns.find((campaign) => campaign.id === campaignFilter)?.nome}" è archiviata. Non ci sono prenotazioni che corrispondono ai filtri correnti.`
+                  : selectedStato === "all"
                   ? "Non ci sono prenotazioni nel sistema"
                   : `Non ci sono prenotazioni con stato "${STATI_BOOKING.find((s) => s.value === selectedStato)?.label}"`}
               </p>
+              {campaignFilter !== "active" && campaignFilter !== "all" && campaigns.find((campaign) => campaign.id === campaignFilter && !campaign.attiva) && (
+                <p className="text-sm mt-1">Scegli un’altra campagna o «Tutte le campagne» per vedere altri risultati.</p>
+              )}
               {campaignFilter === "active" && !searchQuery.trim() && (
                 <p className="text-sm mt-1">
                   Sono mostrate solo le campagne attive: per quelle passate scegli «Tutte le campagne» oppure cerca per nome.
