@@ -22,7 +22,7 @@ beforeEach(() => {
 function mount(order = draftOrder(), failAuthorization = false) {
   let current: any = order;
   let fail = failAuthorization;
-  mocks.request.mockImplementation(async (method: string, url: string) => {
+  mocks.request.mockImplementation(async (method: string, url: string, body?: any) => {
     if (method === 'POST' && url.endsWith('/accept-draft')) {
       current = { ...current, fulfillment: { ...current.fulfillment, status: 'awaiting_payment' },
         printShop: { ...current.printShop, adminAcceptance: { note: 'Richiesta telefonica', acceptedAt: '2026-11-17' } },
@@ -33,9 +33,33 @@ function mount(order = draftOrder(), failAuthorization = false) {
       current = { ...current, payment: { status: 'deferred', method: 'pay_on_delivery', collectedCents: 0, dueCents: 1500 },
         fulfillment: { ...current.fulfillment, status: 'submitted' },
         deferredPaymentEligibility: { canAuthorize: false } };
+    } else if (method === 'POST' && url.endsWith('/delivered-outside-platform/corrections')) {
+      const previousDeliveryRecord = current.fulfillment.deliveryRecord;
+      current = {
+        ...current,
+        fulfillment: {
+          ...current.fulfillment,
+          deliveryRecord: {
+            ...previousDeliveryRecord,
+            note: `Consegna già avvenuta fuori piattaforma: ${body.correctedNote}`,
+            lastCorrectedAt: '2026-11-29T10:00:00Z',
+            lastCorrectedBy: 'admin@example.test',
+          },
+          deliveryCorrections: [{
+            correctionId: body.correctionId,
+            correctedAt: '2026-11-29T10:00:00Z',
+            correctedBy: 'admin@example.test',
+            reason: body.reason,
+            correctedNote: `Consegna già avvenuta fuori piattaforma: ${body.correctedNote}`,
+            previousDeliveryRecord,
+          }],
+        },
+      };
     }
-    return { json: async () => url.includes('lab-shipments') ? { shipments: [] }
-      : url.includes('?limit=') ? { orders: [current] } : { order: current } };
+    return { json: async () => url.endsWith('/delivered-outside-platform/corrections')
+      ? { idempotentReplay: false }
+      : url.includes('lab-shipments') ? { shipments: [] }
+        : url.includes('?limit=') ? { orders: [current] } : { order: current } };
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(<QueryClientProvider client={client}><PrintShopOrdersManager /></QueryClientProvider>);
@@ -120,5 +144,54 @@ describe('Laboratorio → pagamento con i dialoghi reali', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Prepara invio' }));
     expect(screen.getByTestId('lab-payment-required').textContent).toContain('File scaduti');
     expect(screen.queryByRole('button', { name: 'Vai all’azione di pagamento' })).toBeNull();
+  });
+
+  it('permette di rettificare la nota fuori piattaforma mantenendo chiaro che non invia email', async () => {
+    const order: any = draftOrder();
+    order.payment = { status: 'paid', method: 'paypal', collectedCents: 1500, dueCents: 0 };
+    order.fulfillment = {
+      status: 'delivered',
+      method: 'studio_pickup',
+      deliveryRecord: {
+        source: 'outside_platform',
+        previousStatus: 'ready_for_pickup',
+        recordedAt: '2026-11-28T15:00:00Z',
+        recordedBy: 'admin@example.test',
+        note: 'Consegna già avvenuta fuori piattaforma: ritirato il 27 novembre',
+        notifyCustomer: false,
+      },
+    };
+    mount(order);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Correggi dati consegna' }));
+    expect(screen.getByText(/non invia email al cliente/)).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId('input-delivery-correction-reason'), {
+      target: { value: 'Il giorno inserito era errato' },
+    });
+    fireEvent.change(screen.getByTestId('input-delivery-correction-note'), {
+      target: { value: 'ritirato il 28 novembre' },
+    });
+    fireEvent.click(screen.getByTestId('button-confirm-delivery-correction'));
+
+    await waitFor(() => expect(mocks.request).toHaveBeenCalledWith(
+      'POST',
+      expect.stringMatching(/\/delivered-outside-platform\/corrections$/),
+      expect.objectContaining({
+        confirmed: true,
+        reason: 'Il giorno inserito era errato',
+        correctedNote: 'ritirato il 28 novembre',
+      }),
+    ));
+    expect(mocks.request.mock.calls.filter(([, url]) => String(url).includes('/notification/'))).toHaveLength(0);
+    expect(await screen.findByTestId('outside-delivery-corrections')).toBeTruthy();
+    expect(screen.getByTestId('outside-delivery-corrections').textContent)
+      .toContain('Consegna già avvenuta fuori piattaforma: ritirato il 27 novembre');
+    expect(screen.getByTestId('outside-delivery-corrections').textContent)
+      .toContain('Il giorno inserito era errato');
+    const correctionCall = mocks.request.mock.calls.find(([method, url]) =>
+      method === 'POST' && String(url).endsWith('/delivered-outside-platform/corrections'));
+    expect(correctionCall?.[2]).toMatchObject({ confirmed: true });
+    expect(correctionCall?.[2]).not.toHaveProperty('notifyCustomer');
   });
 });

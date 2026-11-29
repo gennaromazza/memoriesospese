@@ -2806,6 +2806,132 @@ describe('PrintShopService notifications and retention', () => {
     expect(db.countCollection('orders/order_external_delivery/assets')).toBe(0);
   });
 
+  it('corrects outside delivery details with an immutable audit and idempotent retries', async () => {
+    const now = Timestamp.fromMillis(Date.UTC(2026, 7, 31));
+    const originalRecord = {
+      source: 'outside_platform',
+      previousStatus: 'ready_for_pickup',
+      recordedAt: Timestamp.fromMillis(Date.UTC(2026, 7, 30)),
+      recordedBy: 'admin@example.com',
+      note: 'Consegna già avvenuta fuori piattaforma: ritirato il 29 agosto',
+      notifyCustomer: true,
+    };
+    const mail = {
+      studio: vi.fn(async () => ({ name: 'Studio', email: 'studio@example.com', phone: '' })),
+      send: vi.fn(async () => undefined),
+    };
+    const { db, service } = createService({ now: () => now, mail });
+    db.seed('orders/order_external_delivery_correction', baseOrder({
+      payment: { method: 'paypal', status: 'paid', paypalCaptureId: 'capture-preserved' },
+      fulfillment: {
+        method: 'studio_pickup',
+        status: 'delivered',
+        deliveredAt: originalRecord.recordedAt,
+        deliveryRecord: originalRecord,
+        history: [{
+          from: 'ready_for_pickup',
+          to: 'delivered',
+          at: originalRecord.recordedAt,
+          by: 'admin@example.com',
+          source: 'outside_platform',
+          note: originalRecord.note,
+        }],
+      },
+      retention: {
+        status: 'scheduled',
+        reason: 'delivered',
+        deleteAfter: Timestamp.fromMillis(Date.UTC(2026, 10, 28)),
+        gcsLifecycle: { status: 'armed', originalAssetCount: 2 },
+      },
+      labShipments: [{ id: 'shipment-preserved', status: 'completato' }],
+    }));
+    const before = db.value('orders/order_external_delivery_correction');
+    const input = {
+      confirmed: true as const,
+      correctionId: 'c5a67867-23aa-44da-a188-1444b5a7f779',
+      reason: 'La data nella nota era errata',
+      correctedNote: 'ritirato il 30 agosto',
+    };
+
+    const [first, retry] = await Promise.all([
+      service.correctOutsidePlatformDelivery(
+        'order_external_delivery_correction',
+        'admin@example.com',
+        input,
+      ),
+      service.correctOutsidePlatformDelivery(
+        'order_external_delivery_correction',
+        'admin@example.com',
+        input,
+      ),
+    ]);
+    const after = db.value('orders/order_external_delivery_correction');
+
+    expect([first.idempotentReplay, retry.idempotentReplay].sort()).toEqual([false, true]);
+    expect(after.fulfillment.deliveryCorrections).toHaveLength(1);
+    expect(after.fulfillment.deliveryCorrections[0]).toMatchObject({
+      correctionId: input.correctionId,
+      correctedAt: now,
+      correctedBy: 'admin@example.com',
+      reason: input.reason,
+      correctedNote: 'Consegna già avvenuta fuori piattaforma: ritirato il 30 agosto',
+      previousDeliveryRecord: originalRecord,
+    });
+    expect(after.fulfillment.deliveryRecord).toMatchObject({
+      ...originalRecord,
+      note: 'Consegna già avvenuta fuori piattaforma: ritirato il 30 agosto',
+      lastCorrectedAt: now,
+      lastCorrectedBy: 'admin@example.com',
+    });
+    expect(after.payment).toEqual(before.payment);
+    expect(after.fulfillment.status).toBe(before.fulfillment.status);
+    expect(after.fulfillment.deliveredAt).toEqual(before.fulfillment.deliveredAt);
+    expect(after.fulfillment.history).toEqual(before.fulfillment.history);
+    expect(after.retention).toEqual(before.retention);
+    expect(after.labShipments).toEqual(before.labShipments);
+    expect(mail.send).not.toHaveBeenCalled();
+
+    await expect(service.correctOutsidePlatformDelivery(
+      'order_external_delivery_correction',
+      'admin@example.com',
+      { ...input, reason: 'Tentativo diverso con la stessa chiave' },
+    )).rejects.toMatchObject({ status: 409, code: 'delivery_correction_id_reused' });
+    expect(db.value('orders/order_external_delivery_correction').fulfillment.deliveryCorrections)
+      .toHaveLength(1);
+  });
+
+  it('only corrects an outside-platform delivery that is already recorded', async () => {
+    const { db, service } = createService();
+    db.seed('orders/order_not_delivered', baseOrder());
+    db.seed('orders/order_delivered_in_shop', baseOrder({
+      payment: { method: 'paypal', status: 'paid' },
+      fulfillment: {
+        method: 'studio_pickup',
+        status: 'delivered',
+        deliveryRecord: { source: 'online_shop', note: 'Consegna standard' },
+      },
+    }));
+    const input = {
+      confirmed: true as const,
+      correctionId: 'c5a67867-23aa-44da-a188-1444b5a7f779',
+      reason: 'Nota da correggere',
+      correctedNote: 'Nota corretta',
+    };
+
+    await expect(service.correctOutsidePlatformDelivery(
+      'order_not_delivered',
+      'admin@example.com',
+      input,
+    )).rejects.toMatchObject({ status: 409, code: 'outside_delivery_not_correctable' });
+    await expect(service.correctOutsidePlatformDelivery(
+      'order_delivered_in_shop',
+      'admin@example.com',
+      input,
+    )).rejects.toMatchObject({ status: 409, code: 'outside_delivery_not_correctable' });
+    expect(db.value('orders/order_not_delivered').fulfillment.status).toBe('draft');
+    expect(db.value('orders/order_delivered_in_shop').fulfillment.deliveryCorrections).toBeUndefined();
+  });
+
   it('updates retention for available originals and sends the delivery notice only once', async () => {
     const now = Timestamp.fromMillis(Date.UTC(2026, 7, 31));
     const mail = {

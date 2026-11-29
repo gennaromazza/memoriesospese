@@ -266,6 +266,12 @@ const outsidePlatformDeliverySchema = z.object({
   note: z.string().trim().min(1).max(500),
   notifyCustomer: z.boolean(),
 }).strict();
+const outsidePlatformDeliveryCorrectionSchema = z.object({
+  confirmed: z.literal(true),
+  correctionId: z.string().uuid(),
+  reason: z.string().trim().min(1).max(500),
+  correctedNote: z.string().trim().min(1).max(500),
+}).strict();
 
 const priceTierSchema = z.object({
   minQuantity: z.number().int().min(1).max(1_000_000),
@@ -689,6 +695,14 @@ export function createPrintShopRouter(
   router.post('/admin/orders/:orderId/delivered-outside-platform', auth, admin, route(async (req: any, res) => {
     const input = outsidePlatformDeliverySchema.parse(req.body);
     res.json(await deps.service.recordOutsidePlatformDelivery(
+      req.params.orderId,
+      req.user.email,
+      input,
+    ));
+  }));
+  router.post('/admin/orders/:orderId/delivered-outside-platform/corrections', auth, admin, route(async (req: any, res) => {
+    const input = outsidePlatformDeliveryCorrectionSchema.parse(req.body);
+    res.json(await deps.service.correctOutsidePlatformDelivery(
       req.params.orderId,
       req.user.email,
       input,

@@ -45,6 +45,10 @@ async function harness() {
       idempotentReplay: false,
       notification: null,
     })),
+    correctOutsidePlatformDelivery: vi.fn(async () => ({
+      order: { fulfillment: { status: 'delivered' } },
+      idempotentReplay: false,
+    })),
   };
   const scheduleBackground = vi.fn();
   const app = express();
@@ -161,6 +165,39 @@ describe('Deferred payment route boundaries', () => {
       'test',
       'admin@example.test',
       { confirmed: true, note: 'Consegnato a mano fuori piattaforma', notifyCustomer: true },
+    );
+  });
+
+  it('protects outside-delivery corrections and validates the complete audit request', async () => {
+    const h = await harness();
+    const action = 'delivered-outside-platform/corrections';
+    const valid = {
+      confirmed: true,
+      correctionId: 'c5a67867-23aa-44da-a188-1444b5a7f779',
+      reason: 'La data nella nota era errata',
+      correctedNote: 'ritirato il 30 agosto',
+    };
+
+    expect((await h.post(action, null, valid)).status).toBe(401);
+    expect((await h.post(action, 'customer', valid)).status).toBe(403);
+    for (const body of [
+      {},
+      { ...valid, confirmed: false },
+      { ...valid, correctionId: 'invalid-id' },
+      { ...valid, reason: '   ' },
+      { ...valid, correctedNote: '   ' },
+      { ...valid, extra: true },
+    ]) {
+      expect((await h.post(action, 'admin', body)).status).toBe(400);
+    }
+    expect(h.service.correctOutsidePlatformDelivery).not.toHaveBeenCalled();
+
+    const response = await h.post(action, 'admin', valid);
+    expect(response.status).toBe(200);
+    expect(h.service.correctOutsidePlatformDelivery).toHaveBeenCalledWith(
+      'test',
+      'admin@example.test',
+      valid,
     );
   });
 });

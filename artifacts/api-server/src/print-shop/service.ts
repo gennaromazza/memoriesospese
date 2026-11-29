@@ -4591,6 +4591,107 @@ export class PrintShopService {
     };
   }
 
+  async correctOutsidePlatformDelivery(
+    orderId: string,
+    adminEmail: string,
+    input: {
+      confirmed: true;
+      correctionId: string;
+      reason: string;
+      correctedNote: string;
+    },
+  ): Promise<{ order: any; idempotentReplay: boolean }> {
+    const reason = cleanText(input.reason, 500);
+    const correctedNoteText = cleanText(input.correctedNote, 500);
+    const correctionId = cleanText(input.correctionId, 100);
+    if (!reason || !correctedNoteText || !correctionId) {
+      throw new PrintShopHttpError(
+        400,
+        'delivery_correction_details_required',
+        'Inserisci il motivo e i dati corretti della consegna',
+      );
+    }
+
+    const correctedNote = correctedNoteText.startsWith('Consegna già avvenuta fuori piattaforma:')
+      ? correctedNoteText
+      : `Consegna già avvenuta fuori piattaforma: ${correctedNoteText}`;
+    const admin = normalizeRequiredEmail(adminEmail);
+    const orderRef = this.deps.db.collection('orders').doc(orderId);
+    const now = this.now();
+    let idempotentReplay = false;
+
+    await this.deps.db.runTransaction(async (transaction: any) => {
+      idempotentReplay = false;
+      const doc = await transaction.get(orderRef);
+      if (!doc.exists || doc.data()?.orderType !== 'print_shop') {
+        throw new PrintShopHttpError(404, 'order_not_found', 'Ordine non trovato');
+      }
+
+      const order = doc.data();
+      const fulfillment = order.fulfillment || {};
+      const deliveryRecord = fulfillment.deliveryRecord;
+      const corrections = Array.isArray(fulfillment.deliveryCorrections)
+        ? fulfillment.deliveryCorrections
+        : [];
+      const previousCorrection = corrections.find(
+        (correction: any) => correction?.correctionId === correctionId,
+      );
+      if (previousCorrection) {
+        if (
+          previousCorrection.reason !== reason ||
+          previousCorrection.correctedNote !== correctedNote ||
+          previousCorrection.correctedBy !== admin
+        ) {
+          throw new PrintShopHttpError(
+            409,
+            'delivery_correction_id_reused',
+            'Questo tentativo di rettifica è già stato usato con dati diversi',
+          );
+        }
+        idempotentReplay = true;
+        return;
+      }
+
+      if (
+        fulfillment.status !== 'delivered' ||
+        deliveryRecord?.source !== 'outside_platform'
+      ) {
+        throw new PrintShopHttpError(
+          409,
+          'outside_delivery_not_correctable',
+          'È possibile rettificare solo una consegna già registrata fuori piattaforma',
+        );
+      }
+
+      const correction = {
+        correctionId,
+        correctedAt: now,
+        correctedBy: admin,
+        reason,
+        previousDeliveryRecord: { ...deliveryRecord },
+        correctedNote,
+      };
+      transaction.update(orderRef, {
+        fulfillment: {
+          ...fulfillment,
+          deliveryRecord: {
+            ...deliveryRecord,
+            note: correctedNote,
+            lastCorrectedAt: now,
+            lastCorrectedBy: admin,
+          },
+          deliveryCorrections: [...corrections, correction],
+        },
+        updatedAt: now,
+      });
+    });
+
+    return {
+      order: await this.adminOrder(orderId),
+      idempotentReplay,
+    };
+  }
+
   private async armGcsLifecycleForDeliveredOrder(
     orderId: string,
     deliveredAt: Timestamp,

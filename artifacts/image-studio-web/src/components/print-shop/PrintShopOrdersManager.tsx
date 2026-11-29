@@ -125,7 +125,21 @@ interface PrintOrderSummary {
       recordedBy?: string;
       note?: string;
       notifyCustomer?: boolean;
+      lastCorrectedAt?: unknown;
+      lastCorrectedBy?: string;
     };
+    deliveryCorrections?: Array<{
+      correctionId?: string;
+      correctedAt?: unknown;
+      correctedBy?: string;
+      reason?: string;
+      correctedNote?: string;
+      previousDeliveryRecord?: {
+        note?: string;
+        recordedAt?: unknown;
+        recordedBy?: string;
+      };
+    }>;
     shippingAddress?: { street: string; houseNumber: string; postalCode: string; city: string; province: string; country: 'IT' };
   };
   billingDetails?: {
@@ -356,6 +370,10 @@ export default function PrintShopOrdersManager() {
   const [outsideDeliveryDialogOpen, setOutsideDeliveryDialogOpen] = useState(false);
   const [outsideDeliveryNote, setOutsideDeliveryNote] = useState('');
   const [outsideDeliveryNotifyCustomer, setOutsideDeliveryNotifyCustomer] = useState(false);
+  const [deliveryCorrectionDialogOpen, setDeliveryCorrectionDialogOpen] = useState(false);
+  const [deliveryCorrectionId, setDeliveryCorrectionId] = useState('');
+  const [deliveryCorrectionReason, setDeliveryCorrectionReason] = useState('');
+  const [correctedDeliveryNote, setCorrectedDeliveryNote] = useState('');
   const [labDialogOpen, setLabDialogOpen] = useState(false);
   const paymentPanelRef = useRef<DeferredPaymentPanelHandle>(null);
   const paymentHandoff = useRef(false);
@@ -529,6 +547,39 @@ export default function PrintShopOrdersManager() {
     },
     onError: (error: Error) => toast({
       title: 'Registrazione non riuscita',
+      description: error.message,
+      variant: 'destructive',
+    }),
+  });
+
+  const deliveryCorrectionMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedOrderId) throw new Error('Ordine non selezionato');
+      const response = await apiRequest(
+        'POST',
+        `/api/print-shop/admin/orders/${selectedOrderId}/delivered-outside-platform/corrections`,
+        {
+          confirmed: true,
+          correctionId: deliveryCorrectionId,
+          reason: deliveryCorrectionReason.trim(),
+          correctedNote: correctedDeliveryNote.trim(),
+        },
+      );
+      return response.json() as Promise<{ idempotentReplay: boolean }>;
+    },
+    onSuccess: async (result) => {
+      await invalidateOrder();
+      setDeliveryCorrectionDialogOpen(false);
+      setDeliveryCorrectionId('');
+      setDeliveryCorrectionReason('');
+      setCorrectedDeliveryNote('');
+      toast({
+        title: result.idempotentReplay ? 'Rettifica già registrata' : 'Consegna rettificata',
+        description: 'Pagamento, stato di produzione e notifiche non sono stati modificati.',
+      });
+    },
+    onError: (error: Error) => toast({
+      title: 'Rettifica non riuscita',
       description: error.message,
       variant: 'destructive',
     }),
@@ -750,6 +801,8 @@ export default function PrintShopOrdersManager() {
   const canRecordOutsideDelivery = !!selectedOrder &&
     selectedOrder.payment?.status === 'paid' &&
     !['delivered', 'cancelled'].includes(selectedStatus);
+  const canCorrectOutsideDelivery = selectedOrder?.fulfillment?.deliveryRecord?.source === 'outside_platform' &&
+    selectedStatus === 'delivered';
 
   return (
     <div className="space-y-6">
@@ -1285,6 +1338,22 @@ export default function PrintShopOrdersManager() {
                       Registra consegna fuori piattaforma
                     </Button>
                   )}
+                  {canCorrectOutsideDelivery && (
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        const currentNote = selectedOrder.fulfillment?.deliveryRecord?.note || '';
+                        setDeliveryCorrectionId(crypto.randomUUID());
+                        setDeliveryCorrectionReason('');
+                        setCorrectedDeliveryNote(
+                          currentNote.replace(/^Consegna già avvenuta fuori piattaforma:\s*/, ''),
+                        );
+                        setDeliveryCorrectionDialogOpen(true);
+                      }}
+                    >
+                      Correggi dati consegna
+                    </Button>
+                  )}
                 </div>
               </div>
               {selectedOrder.fulfillment?.deliveryRecord?.source === 'outside_platform' && (
@@ -1300,6 +1369,33 @@ export default function PrintShopOrdersManager() {
                   </p>
                   {selectedOrder.fulfillment.deliveryRecord.note && (
                     <p className="mt-1">{selectedOrder.fulfillment.deliveryRecord.note}</p>
+                  )}
+                  {!!selectedOrder.fulfillment.deliveryRecord.lastCorrectedAt && (
+                    <p className="mt-1 text-xs">
+                      Ultima rettifica il {formatDate(selectedOrder.fulfillment.deliveryRecord.lastCorrectedAt)}
+                      {selectedOrder.fulfillment.deliveryRecord.lastCorrectedBy
+                        ? ` da ${selectedOrder.fulfillment.deliveryRecord.lastCorrectedBy}`
+                        : ''}
+                    </p>
+                  )}
+                  {(selectedOrder.fulfillment.deliveryCorrections || []).length > 0 && (
+                    <div className="mt-3 space-y-2 border-t border-amber-300 pt-2" data-testid="outside-delivery-corrections">
+                      <p className="font-medium">Cronologia rettifiche</p>
+                      {[...(selectedOrder.fulfillment.deliveryCorrections || [])].reverse().map((correction) => (
+                        <div key={correction.correctionId || `${correction.correctedAt}-${correction.correctedBy}`} className="rounded-md bg-white/70 p-2">
+                          <p className="text-xs">
+                            {correction.correctedAt ? formatDate(correction.correctedAt) : 'Data non disponibile'}
+                            {correction.correctedBy ? ` · ${correction.correctedBy}` : ''}
+                          </p>
+                          {correction.reason && <p className="mt-1">Motivo: {correction.reason}</p>}
+                          {correction.previousDeliveryRecord?.note && (
+                            <p className="mt-1 text-xs text-amber-900/80">
+                              Dato precedente: {correction.previousDeliveryRecord.note}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
               )}
@@ -1398,6 +1494,70 @@ export default function PrintShopOrdersManager() {
                 ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 : <CheckCircle2 className="mr-2 h-4 w-4" />}
               Conferma consegna avvenuta
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={deliveryCorrectionDialogOpen} onOpenChange={(open) => {
+        setDeliveryCorrectionDialogOpen(open);
+        if (!open) {
+          setDeliveryCorrectionId('');
+          setDeliveryCorrectionReason('');
+          setCorrectedDeliveryNote('');
+        }
+      }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Correggere i dati della consegna?</DialogTitle>
+            <DialogDescription>
+              La rettifica aggiunge una voce di audit e conserva i dati precedenti. Non cambia pagamento,
+              stato di produzione o data di consegna e non invia email al cliente.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="print-delivery-correction-reason">Motivo della rettifica</Label>
+              <Textarea
+                id="print-delivery-correction-reason"
+                data-testid="input-delivery-correction-reason"
+                value={deliveryCorrectionReason}
+                onChange={(event) => setDeliveryCorrectionReason(event.target.value)}
+                placeholder="Spiega perché i dati registrati erano errati"
+                maxLength={500}
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="print-delivery-correction-note">Dati corretti della consegna</Label>
+              <Textarea
+                id="print-delivery-correction-note"
+                data-testid="input-delivery-correction-note"
+                value={correctedDeliveryNote}
+                onChange={(event) => setCorrectedDeliveryNote(event.target.value)}
+                placeholder="Indica i dati corretti"
+                maxLength={500}
+                required
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeliveryCorrectionDialogOpen(false)}>
+              Annulla
+            </Button>
+            <Button
+              data-testid="button-confirm-delivery-correction"
+              onClick={() => deliveryCorrectionMutation.mutate()}
+              disabled={
+                !deliveryCorrectionReason.trim() ||
+                !correctedDeliveryNote.trim() ||
+                deliveryCorrectionMutation.isPending
+              }
+            >
+              {deliveryCorrectionMutation.isPending
+                ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                : <CheckCircle2 className="mr-2 h-4 w-4" />}
+              Salva rettifica
             </Button>
           </DialogFooter>
         </DialogContent>
