@@ -1,4 +1,4 @@
-import type { Booking } from '@shared/booking-types';
+import type { Booking, BundleItemSnapshot } from '@shared/booking-types';
 
 export type UpcomingBookingCandidate = Pick<
   Booking,
@@ -9,10 +9,19 @@ type ProductChoice = {
   prodottoId?: string;
   prodottoNome?: string;
   quantita?: number;
+  isBundle?: boolean;
+  bundleItems?: BundleItemSnapshot[];
 };
 
 export type BookingProductChoice = Pick<Booking, 'prodottoId' | 'prodottoNome'> & {
   prodotti?: ProductChoice[];
+};
+
+type CatalogProductChoice = {
+  id: string;
+  nome: string;
+  isBundle?: boolean;
+  bundleItems?: BundleItemSnapshot[];
 };
 
 function timestampToMillis(value: unknown): number | null {
@@ -60,8 +69,40 @@ export function getUpcomingBookings<T extends UpcomingBookingCandidate>(
 export function getBookingProductSummary(
   booking: BookingProductChoice,
   orderProducts: readonly ProductChoice[] = [],
-  catalog: readonly { id: string; nome: string }[] = [],
+  catalog: readonly CatalogProductChoice[] = [],
 ): string {
+  const resolveBundleSnapshot = (product: ProductChoice): ProductChoice => {
+    if (product.bundleItems?.length || !product.prodottoId) return product;
+    const catalogProduct = catalog.find((item) => item.id === product.prodottoId);
+    return catalogProduct?.bundleItems?.length
+      ? {
+          ...product,
+          isBundle: true,
+          bundleItems: catalogProduct.bundleItems,
+        }
+      : product;
+  };
+
+  const formatProduct = (product: ProductChoice): string => {
+    const name = product.prodottoNome?.trim() || 'Prodotto';
+    const quantity = Number.isFinite(product.quantita) && (product.quantita ?? 1) > 1
+      ? product.quantita!
+      : 1;
+    const quantityLabel = quantity > 1 ? ` ×${quantity}` : '';
+    const components = product.bundleItems?.length
+      ? product.bundleItems
+        .map((item) => {
+          const componentName = item.prodottoNome?.trim() || 'Prodotto';
+          const componentQuantity = Number.isFinite(item.quantita) && item.quantita > 0
+            ? item.quantita * quantity
+            : quantity;
+          return `${componentName} ×${componentQuantity}`;
+        })
+        .join(', ')
+      : '';
+    return `${name}${quantityLabel}${components ? ` — contiene ${components}` : ''}`;
+  };
+
   const chosenProducts = orderProducts.length > 0
     ? orderProducts
     : booking.prodotti?.length
@@ -69,16 +110,19 @@ export function getBookingProductSummary(
       : null;
   if (chosenProducts) {
     return chosenProducts
-      .map((product) => {
-        const name = product.prodottoNome?.trim() || 'Prodotto';
-        const quantity = product.quantita && product.quantita > 1 ? ` ×${product.quantita}` : '';
-        return `${name}${quantity}`;
-      })
+      .map((product) => formatProduct(resolveBundleSnapshot(product)))
       .join(', ');
   }
-  if (booking.prodottoNome?.trim()) return booking.prodottoNome.trim();
   if (booking.prodottoId) {
-    return catalog.find((product) => product.id === booking.prodottoId)?.nome || 'Prodotto scelto';
+    const catalogProduct = catalog.find((product) => product.id === booking.prodottoId);
+    const product = resolveBundleSnapshot({
+      prodottoId: booking.prodottoId,
+      prodottoNome: booking.prodottoNome?.trim() || catalogProduct?.nome,
+      isBundle: catalogProduct?.isBundle,
+      bundleItems: catalogProduct?.bundleItems,
+    });
+    if (product.prodottoNome?.trim()) return formatProduct(product);
   }
+  if (booking.prodottoNome?.trim()) return booking.prodottoNome.trim();
   return 'Scelta da definire in studio';
 }

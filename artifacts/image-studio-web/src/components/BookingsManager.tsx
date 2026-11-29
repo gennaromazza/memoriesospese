@@ -2142,7 +2142,7 @@ export default function BookingsManager({
                     {getBookingProductSummary(
                       upcomingBooking,
                       getOrderByBookingId(upcomingBooking.id)?.prodotti || [],
-                      products.map((product) => ({ id: product.id, nome: product.nome })),
+                      products,
                     )}
                   </span>
                 </p>

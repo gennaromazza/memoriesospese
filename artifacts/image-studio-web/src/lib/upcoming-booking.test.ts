@@ -88,4 +88,44 @@ describe('prossimo shooting', () => {
       prodotti: [{ prodottoNome: 'Holy Night', quantita: 1 }, { prodottoNome: 'Stampe', quantita: 2 }],
     })).toBe('Holy Night, Stampe ×2');
   });
+
+  it('mostra contenuto e quantità del bundle per il prossimo shooting', () => {
+    expect(getBookingProductSummary(
+      { prodottoId: 'holy-night', prodottoNome: 'Holy Night' },
+      [{
+        prodottoId: 'holy-night',
+        prodottoNome: 'Holy Night',
+        quantita: 2,
+        isBundle: true,
+        bundleItems: [
+          { prodottoNome: 'Album', quantita: 1, numeroFoto: 20 },
+          { prodottoNome: 'Stampe', quantita: 2, numeroFoto: 10 },
+        ],
+      }],
+    )).toBe('Holy Night ×2 — contiene Album ×2, Stampe ×4');
+  });
+
+  it('recupera i componenti dal catalogo quando la prenotazione indica solo il bundle', () => {
+    expect(getBookingProductSummary(
+      { prodottoId: 'holy-night', prodottoNome: 'Holy Night' },
+      [],
+      [{
+        id: 'holy-night',
+        nome: 'Holy Night',
+        isBundle: true,
+        bundleItems: [
+          { prodottoNome: 'Album', quantita: 1, numeroFoto: 20 },
+          { prodottoNome: 'Stampe', quantita: 2, numeroFoto: 10 },
+        ],
+      }],
+    )).toBe('Holy Night — contiene Album ×1, Stampe ×2');
+  });
+
+  it('non aggiunge dettagli bundle ai prodotti singoli', () => {
+    expect(getBookingProductSummary(
+      { prodottoId: 'album', prodottoNome: 'Album' },
+      [{ prodottoId: 'album', prodottoNome: 'Album', quantita: 2 }],
+      [{ id: 'album', nome: 'Album' }],
+    )).toBe('Album ×2');
+  });
 });
