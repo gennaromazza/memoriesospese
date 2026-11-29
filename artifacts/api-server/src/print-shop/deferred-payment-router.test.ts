@@ -40,6 +40,11 @@ async function harness() {
     restoreDeferredCandidate: vi.fn(async () => ({ payment: { status: 'pending' } })),
     collectDeferredPayment: vi.fn(async () => ({ payment: { status: 'paid' } })),
     resendCustomerNotification: vi.fn(async () => ({ sent: true, skipped: false })),
+    recordOutsidePlatformDelivery: vi.fn(async () => ({
+      order: { fulfillment: { status: 'delivered' } },
+      idempotentReplay: false,
+      notification: null,
+    })),
   };
   const scheduleBackground = vi.fn();
   const app = express();
@@ -127,6 +132,35 @@ describe('Deferred payment route boundaries', () => {
       'test',
       'manual_acceptance',
       'admin@example.test',
+    );
+  });
+
+  it('protects outside-platform delivery and requires its note, confirmation and notification choice', async () => {
+    const h = await harness();
+    const action = 'delivered-outside-platform';
+    expect((await h.post(action, null, {})).status).toBe(401);
+    expect((await h.post(action, 'customer', {})).status).toBe(403);
+    for (const body of [
+      {},
+      { confirmed: false, note: 'Consegnato', notifyCustomer: false },
+      { confirmed: true, note: '   ', notifyCustomer: false },
+      { confirmed: true, note: 'Consegnato', notifyCustomer: 'yes' },
+      { confirmed: true, note: 'Consegnato', notifyCustomer: false, extra: true },
+    ]) {
+      expect((await h.post(action, 'admin', body)).status).toBe(400);
+    }
+    expect(h.service.recordOutsidePlatformDelivery).not.toHaveBeenCalled();
+
+    const response = await h.post(action, 'admin', {
+      confirmed: true,
+      note: 'Consegnato a mano fuori piattaforma',
+      notifyCustomer: true,
+    });
+    expect(response.status).toBe(200);
+    expect(h.service.recordOutsidePlatformDelivery).toHaveBeenCalledWith(
+      'test',
+      'admin@example.test',
+      { confirmed: true, note: 'Consegnato a mano fuori piattaforma', notifyCustomer: true },
     );
   });
 });

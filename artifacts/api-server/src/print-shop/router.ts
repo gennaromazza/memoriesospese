@@ -261,6 +261,11 @@ const manualReceiptSchema = paymentAuthorizationSchema.extend({
   method: z.enum(['cash', 'card', 'bank_transfer', 'other']),
   receivedAt: z.iso.datetime({ offset: true }),
 }).strict();
+const outsidePlatformDeliverySchema = z.object({
+  confirmed: z.literal(true),
+  note: z.string().trim().min(1).max(500),
+  notifyCustomer: z.boolean(),
+}).strict();
 
 const priceTierSchema = z.object({
   minQuantity: z.number().int().min(1).max(1_000_000),
@@ -679,6 +684,15 @@ export function createPrintShopRouter(
       input.note,
     );
     res.json({ order });
+  }));
+
+  router.post('/admin/orders/:orderId/delivered-outside-platform', auth, admin, route(async (req: any, res) => {
+    const input = outsidePlatformDeliverySchema.parse(req.body);
+    res.json(await deps.service.recordOutsidePlatformDelivery(
+      req.params.orderId,
+      req.user.email,
+      input,
+    ));
   }));
 
   router.post('/admin/orders/:orderId/accept-draft', auth, admin, route(async (req: any, res) => {

@@ -4472,6 +4472,125 @@ export class PrintShopService {
     return this.adminOrder(orderId);
   }
 
+  async recordOutsidePlatformDelivery(
+    orderId: string,
+    adminEmail: string,
+    input: { confirmed: true; note: string; notifyCustomer: boolean },
+  ): Promise<{
+    order: any;
+    idempotentReplay: boolean;
+    notification: { sent: boolean; skipped: boolean } | null;
+  }> {
+    const note = cleanText(input.note, 500);
+    if (!note) {
+      throw new PrintShopHttpError(400, 'delivery_note_required', 'Inserisci una nota sulla consegna fuori piattaforma');
+    }
+
+    const orderRef = this.deps.db.collection('orders').doc(orderId);
+    const now = this.now();
+    const admin = normalizeRequiredEmail(adminEmail);
+    const auditNote = `Consegna già avvenuta fuori piattaforma: ${note}`;
+    let changed = false;
+    let idempotentReplay = false;
+
+    await this.deps.db.runTransaction(async (transaction: any) => {
+      changed = false;
+      idempotentReplay = false;
+      const doc = await transaction.get(orderRef);
+      if (!doc.exists || doc.data()?.orderType !== 'print_shop') {
+        throw new PrintShopHttpError(404, 'order_not_found', 'Ordine non trovato');
+      }
+
+      const order = doc.data();
+      const current = order.fulfillment?.status as PrintShopFulfillmentStatus;
+      const existingDelivery = order.fulfillment?.deliveryRecord;
+      if (current === 'delivered' && existingDelivery?.source === 'outside_platform') {
+        if (
+          existingDelivery.note !== auditNote ||
+          existingDelivery.notifyCustomer !== input.notifyCustomer
+        ) {
+          throw new PrintShopHttpError(
+            409,
+            'delivery_already_recorded',
+            'La consegna fuori piattaforma è già stata registrata con dati diversi',
+          );
+        }
+        idempotentReplay = true;
+        return;
+      }
+      if (current === 'delivered' || current === 'cancelled') {
+        throw new PrintShopHttpError(
+          409,
+          'terminal_order',
+          'L’ordine è già in uno stato terminale e non può essere modificato',
+        );
+      }
+      if (order.payment?.status !== 'paid') {
+        throw new PrintShopHttpError(409, 'payment_required', 'Il pagamento anticipato non risulta acquisito');
+      }
+
+      const fulfillment: any = {
+        ...order.fulfillment,
+        status: 'delivered',
+        deliveredAt: now,
+        deliveryRecord: {
+          source: 'outside_platform',
+          previousStatus: current,
+          recordedAt: now,
+          recordedBy: admin,
+          note: auditNote,
+          notifyCustomer: input.notifyCustomer,
+        },
+        history: [
+          ...(Array.isArray(order.fulfillment?.history) ? order.fulfillment.history : []),
+          {
+            from: current,
+            to: 'delivered',
+            at: now,
+            by: admin,
+            note: auditNote,
+            source: 'outside_platform',
+          },
+        ],
+      };
+      transaction.update(orderRef, {
+        fulfillment,
+        stato: compatibilityStatus('delivered'),
+        updatedAt: now,
+        retention: {
+          assetRetentionDays: this.retentionDays,
+          deleteAfter: Timestamp.fromMillis(
+            now.toMillis() + this.retentionDays * 24 * 60 * 60 * 1000,
+          ),
+          status: 'scheduled',
+          reason: 'delivered',
+          gcsLifecycle: {
+            status: 'pending',
+            queuedAt: now,
+            prefix: 'print-orders/',
+          },
+        },
+      });
+      changed = true;
+    });
+
+    let notification: { sent: boolean; skipped: boolean } | null = null;
+    if (changed && input.notifyCustomer) {
+      notification = await this.sendCustomerNotificationBestEffort(orderId, 'delivered');
+    }
+    if (changed) {
+      await this.armGcsLifecycleForDeliveredOrder(orderId, now).catch(error => {
+        console.error('⚠️ [PrintShop] customTime lifecycle GCS non impostato:', error);
+      });
+    }
+
+    return {
+      order: await this.adminOrder(orderId),
+      idempotentReplay,
+      notification,
+    };
+  }
+
   private async armGcsLifecycleForDeliveredOrder(
     orderId: string,
     deliveredAt: Timestamp,

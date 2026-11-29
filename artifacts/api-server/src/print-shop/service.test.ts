@@ -2754,6 +2754,136 @@ describe('PrintShopService notifications and retention', () => {
     expect(storage.files.get(unused)?.metadata).toBeTruthy();
   });
 
+  it('records a paid order delivered outside the platform without requiring assets', async () => {
+    const now = Timestamp.fromMillis(Date.UTC(2026, 7, 31));
+    const { db, service } = createService({ now: () => now });
+    db.seed('orders/order_external_delivery', baseOrder({
+      payment: { method: 'paypal', status: 'paid' },
+      fulfillment: { method: 'studio_pickup', status: 'submitted' },
+    }));
+
+    const result = await service.recordOutsidePlatformDelivery(
+      'order_external_delivery',
+      'Admin@Example.com',
+      { confirmed: true, note: 'Ritirato in studio il 30 agosto', notifyCustomer: false },
+    );
+
+    expect(result).toMatchObject({
+      idempotentReplay: false,
+      notification: null,
+      order: {
+        fulfillment: {
+          status: 'delivered',
+          deliveredAt: now,
+          deliveryRecord: {
+            source: 'outside_platform',
+            previousStatus: 'submitted',
+            recordedAt: now,
+            recordedBy: 'admin@example.com',
+            note: 'Consegna già avvenuta fuori piattaforma: Ritirato in studio il 30 agosto',
+            notifyCustomer: false,
+          },
+          history: [{
+            from: 'submitted',
+            to: 'delivered',
+            at: now,
+            by: 'admin@example.com',
+            source: 'outside_platform',
+            note: 'Consegna già avvenuta fuori piattaforma: Ritirato in studio il 30 agosto',
+          }],
+        },
+      },
+    });
+    expect(db.value('orders/order_external_delivery')).toMatchObject({
+      stato: 'completato',
+      retention: {
+        status: 'scheduled',
+        reason: 'delivered',
+        assetRetentionDays: 90,
+        gcsLifecycle: { status: 'armed', originalAssetCount: 0, failedAssetCount: 0 },
+      },
+    });
+    expect(db.countCollection('orders/order_external_delivery/assets')).toBe(0);
+  });
+
+  it('updates retention for available originals and sends the delivery notice only once', async () => {
+    const now = Timestamp.fromMillis(Date.UTC(2026, 7, 31));
+    const mail = {
+      studio: vi.fn(async () => ({ name: 'Studio', email: 'studio@example.com', phone: '' })),
+      send: vi.fn(async (_to: string, _subject: string, _html: string) => undefined),
+    };
+    const { db, storage, service } = createService({
+      now: () => now,
+      mail,
+      siteUrl: () => 'https://studio.example.test',
+    });
+    db.seed('orders/order_external_with_assets', baseOrder({
+      payment: { method: 'paypal', status: 'paid' },
+      fulfillment: { method: 'shipping', status: 'ready_for_pickup' },
+    }));
+    seedReadyAsset(db, 'order_external_with_assets', 'ready_asset');
+    const storagePath = db.value('orders/order_external_with_assets/assets/ready_asset').storagePath;
+    storage.put(storagePath, Buffer.from('jpeg'));
+
+    const input = { confirmed: true as const, note: 'Consegnato dal corriere esterno', notifyCustomer: true };
+    const [first, duplicate] = await Promise.all([
+      service.recordOutsidePlatformDelivery('order_external_with_assets', 'admin@example.com', input),
+      service.recordOutsidePlatformDelivery('order_external_with_assets', 'admin@example.com', input),
+    ]);
+
+    expect([first.idempotentReplay, duplicate.idempotentReplay].sort()).toEqual([false, true]);
+    expect(first.notification).toEqual({ sent: true, skipped: false });
+    expect(duplicate.notification).toBeNull();
+    expect(mail.send).toHaveBeenCalledTimes(1);
+    expect(storage.metadataUpdates).toEqual([{
+      path: storagePath,
+      metadata: { customTime: now.toDate().toISOString() },
+    }]);
+    expect(db.value('orders/order_external_with_assets').fulfillment.history).toHaveLength(1);
+    expect(db.value('orders/order_external_with_assets').notifications.delivered.status).toBe('sent');
+    expect(mail.send.mock.calls[0][2]).toContain('consegnato fuori dal flusso dello shop');
+  });
+
+  it('rejects unpaid, cancelled and already platform-delivered orders', async () => {
+    const { db, service } = createService();
+    db.seed('orders/order_external_unpaid', baseOrder());
+    db.seed('orders/order_external_deferred', baseOrder({
+      totals: { subtotalCents: 1000, discountCents: 0, totalCents: 1000 },
+      quoteFingerprint: 'confirmed-quote',
+      payment: {
+        method: 'pay_on_delivery',
+        status: 'deferred',
+        deferredAuthorization: {
+          authorizedAt: Timestamp.now(),
+          by: 'admin@example.com',
+          note: 'Pagamento alla consegna',
+          amountCents: 1000,
+          quoteFingerprint: 'confirmed-quote',
+        },
+      },
+    }));
+    db.seed('orders/order_external_cancelled', baseOrder({
+      payment: { method: 'paypal', status: 'paid' },
+      fulfillment: { method: 'studio_pickup', status: 'cancelled' },
+    }));
+    db.seed('orders/order_external_platform_delivered', baseOrder({
+      payment: { method: 'paypal', status: 'paid' },
+      fulfillment: { method: 'studio_pickup', status: 'delivered' },
+    }));
+    const input = { confirmed: true as const, note: 'Consegnato fuori piattaforma', notifyCustomer: false };
+
+    await expect(service.recordOutsidePlatformDelivery('order_external_unpaid', 'admin@example.com', input))
+      .rejects.toMatchObject({ status: 409, code: 'payment_required' });
+    await expect(service.recordOutsidePlatformDelivery('order_external_deferred', 'admin@example.com', input))
+      .rejects.toMatchObject({ status: 409, code: 'payment_required' });
+    await expect(service.recordOutsidePlatformDelivery('order_external_cancelled', 'admin@example.com', input))
+      .rejects.toMatchObject({ status: 409, code: 'terminal_order' });
+    await expect(service.recordOutsidePlatformDelivery('order_external_platform_delivered', 'admin@example.com', input))
+      .rejects.toMatchObject({ status: 409, code: 'terminal_order' });
+    expect(db.value('orders/order_external_unpaid').fulfillment.status).toBe('draft');
+    expect(db.value('orders/order_external_deferred').fulfillment.status).toBe('draft');
+  });
+
   it('does not reveal another customer order', async () => {
     const { db, service } = createService();
     db.seed('orders/order_private', baseOrder({ ownerUid: 'someone_else' }));

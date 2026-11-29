@@ -217,6 +217,14 @@ export interface PrintShopFulfillment<TTimestamp = unknown> {
   promisedAt?: TTimestamp;
   readyAt?: TTimestamp;
   deliveredAt?: TTimestamp;
+  deliveryRecord?: {
+    source: 'outside_platform';
+    previousStatus: PrintShopFulfillmentStatus;
+    recordedAt: TTimestamp;
+    recordedBy: string;
+    note: string;
+    notifyCustomer: boolean;
+  };
 }
 
 export type PrintShopPaymentStatus =

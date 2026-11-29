@@ -102,10 +102,12 @@ export function customerNotificationCopy(kind: CustomerNotificationKind, order: 
         : 'abbiamo terminato la lavorazione. Puoi ritirare le stampe presso il nostro studio: ti aspettiamo.',
     },
     delivered: {
-      label: shipping ? 'Ordine consegnato' : 'Ritiro completato',
-      message: shipping
-        ? 'lo studio ha registrato il tuo ordine come consegnato. Grazie per aver scelto le nostre stampe.'
-        : 'abbiamo registrato il ritiro delle tue stampe in studio. Grazie per averci scelto.',
+      label: 'Ordine consegnato',
+      message: order.fulfillment?.deliveryRecord?.source === 'outside_platform'
+        ? 'lo studio ha registrato che il tuo ordine è stato consegnato fuori dal flusso dello shop. Grazie per averci scelto.'
+        : shipping
+          ? 'lo studio ha registrato il tuo ordine come consegnato. Grazie per aver scelto le nostre stampe.'
+          : 'abbiamo registrato il ritiro delle tue stampe in studio. Grazie per averci scelto.',
     },
     cancelled: {
       label: 'Ordine annullato',

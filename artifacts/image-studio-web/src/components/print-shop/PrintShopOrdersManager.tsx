@@ -118,6 +118,14 @@ interface PrintOrderSummary {
     method?: 'studio_pickup' | 'shipping';
     status?: FulfillmentStatus;
     updatedAt?: unknown;
+    deliveryRecord?: {
+      source?: 'outside_platform';
+      previousStatus?: FulfillmentStatus;
+      recordedAt?: unknown;
+      recordedBy?: string;
+      note?: string;
+      notifyCustomer?: boolean;
+    };
     shippingAddress?: { street: string; houseNumber: string; postalCode: string; city: string; province: string; country: 'IT' };
   };
   billingDetails?: {
@@ -345,6 +353,9 @@ export default function PrintShopOrdersManager() {
     new URLSearchParams(window.location.search).get('printOrderId'));
   const [compositionPreviewLimit, setCompositionPreviewLimit] = useState(24);
   const [statusDialogOpen, setStatusDialogOpen] = useState(false);
+  const [outsideDeliveryDialogOpen, setOutsideDeliveryDialogOpen] = useState(false);
+  const [outsideDeliveryNote, setOutsideDeliveryNote] = useState('');
+  const [outsideDeliveryNotifyCustomer, setOutsideDeliveryNotifyCustomer] = useState(false);
   const [labDialogOpen, setLabDialogOpen] = useState(false);
   const paymentPanelRef = useRef<DeferredPaymentPanelHandle>(null);
   const paymentHandoff = useRef(false);
@@ -481,6 +492,46 @@ export default function PrintShopOrdersManager() {
       toast({ title: 'Stato aggiornato', description: statusLabel(nextStatus, selectedOrder?.fulfillment?.method === 'shipping') });
     },
     onError: (error: Error) => toast({ title: 'Aggiornamento non riuscito', description: error.message, variant: 'destructive' }),
+  });
+
+  const outsideDeliveryMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedOrderId) throw new Error('Ordine non selezionato');
+      const response = await apiRequest(
+        'POST',
+        `/api/print-shop/admin/orders/${selectedOrderId}/delivered-outside-platform`,
+        {
+          confirmed: true,
+          note: outsideDeliveryNote.trim(),
+          notifyCustomer: outsideDeliveryNotifyCustomer,
+        },
+      );
+      return response.json() as Promise<{
+        idempotentReplay: boolean;
+        notification: { sent: boolean; skipped: boolean } | null;
+      }>;
+    },
+    onSuccess: async (result) => {
+      await invalidateOrder();
+      setOutsideDeliveryDialogOpen(false);
+      setOutsideDeliveryNote('');
+      setOutsideDeliveryNotifyCustomer(false);
+      toast({
+        title: result.idempotentReplay ? 'Consegna già registrata' : 'Consegna registrata',
+        description: result.idempotentReplay
+          ? 'Non sono state aggiunte altre modifiche né inviate email duplicate.'
+          : result.notification?.sent
+            ? 'La notifica di consegna è stata inviata al cliente.'
+            : result.notification?.skipped
+              ? 'Consegna registrata; la notifica non è stata inviata. Controlla l’email e lo stato prima di riprovare.'
+              : 'Stato e cronologia aggiornati senza inviare un’email al cliente.',
+      });
+    },
+    onError: (error: Error) => toast({
+      title: 'Registrazione non riuscita',
+      description: error.message,
+      variant: 'destructive',
+    }),
   });
 
   const deleteOrderMutation = useMutation({
@@ -696,6 +747,9 @@ export default function PrintShopOrdersManager() {
   const shipments = shipmentsQuery.data?.shipments || selectedOrder?.labShipments || [];
   const selectedStatus = selectedOrder?.fulfillment?.status || 'submitted';
   const availableNextStatuses = NEXT_PRODUCTION_STATUSES[selectedStatus] || [];
+  const canRecordOutsideDelivery = !!selectedOrder &&
+    selectedOrder.payment?.status === 'paid' &&
+    !['delivered', 'cancelled'].includes(selectedStatus);
 
   return (
     <div className="space-y-6">
@@ -1222,8 +1276,33 @@ export default function PrintShopOrdersManager() {
                       <PackageCheck className="mr-2 h-4 w-4" />Aggiorna stato
                     </Button>
                   )}
+                  {canRecordOutsideDelivery && (
+                    <Button
+                      variant="outline"
+                      onClick={() => setOutsideDeliveryDialogOpen(true)}
+                    >
+                      <CheckCircle2 className="mr-2 h-4 w-4" />
+                      Registra consegna fuori piattaforma
+                    </Button>
+                  )}
                 </div>
               </div>
+              {selectedOrder.fulfillment?.deliveryRecord?.source === 'outside_platform' && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                  <p className="font-medium">
+                    Consegna fuori piattaforma registrata il {formatDate(selectedOrder.fulfillment.deliveryRecord.recordedAt)}
+                    {selectedOrder.fulfillment.deliveryRecord.recordedBy
+                      ? ` da ${selectedOrder.fulfillment.deliveryRecord.recordedBy}`
+                      : ''}
+                    {selectedOrder.fulfillment.deliveryRecord.previousStatus
+                      ? ` · stato precedente: ${statusLabel(selectedOrder.fulfillment.deliveryRecord.previousStatus, selectedOrder.fulfillment?.method === 'shipping')}`
+                      : ''}
+                  </p>
+                  {selectedOrder.fulfillment.deliveryRecord.note && (
+                    <p className="mt-1">{selectedOrder.fulfillment.deliveryRecord.note}</p>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </DialogContent>
@@ -1257,6 +1336,70 @@ export default function PrintShopOrdersManager() {
             <div className="space-y-2"><Label htmlFor="print-status-note">Nota interna</Label><Textarea id="print-status-note" value={statusNote} onChange={(event) => setStatusNote(event.target.value)} placeholder="Facoltativa" /></div>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setStatusDialogOpen(false)}>Annulla</Button><Button onClick={() => statusMutation.mutate()} disabled={statusMutation.isPending}>{statusMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}Salva stato</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={outsideDeliveryDialogOpen} onOpenChange={(open) => {
+        setOutsideDeliveryDialogOpen(open);
+        if (!open) {
+          setOutsideDeliveryNote('');
+          setOutsideDeliveryNotifyCustomer(false);
+        }
+      }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Registrare una consegna già avvenuta?</DialogTitle>
+            <DialogDescription>
+              Questa azione segna l’ordine come consegnato senza richiedere o simulare foto,
+              invio al laboratorio, stampa o spedizione tramite lo shop. La modifica è riservata
+              agli ordini con pagamento confermato e non può essere annullata da qui.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="print-outside-delivery-note">Nota sulla consegna fuori piattaforma</Label>
+              <Textarea
+                id="print-outside-delivery-note"
+                value={outsideDeliveryNote}
+                onChange={(event) => setOutsideDeliveryNote(event.target.value)}
+                placeholder="Indica quando e come è avvenuta la consegna"
+                maxLength={500}
+                required
+              />
+            </div>
+            <label className="flex items-start gap-3 rounded-lg border p-3 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={outsideDeliveryNotifyCustomer}
+                onChange={(event) => setOutsideDeliveryNotifyCustomer(event.target.checked)}
+              />
+              <span>
+                Invia al cliente l’email di consegna
+                <span className="mt-1 block text-stone-500">
+                  Lascia deselezionato se il cliente è già stato avvisato.
+                </span>
+              </span>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => {
+              setOutsideDeliveryDialogOpen(false);
+              setOutsideDeliveryNote('');
+              setOutsideDeliveryNotifyCustomer(false);
+            }}>
+              Annulla
+            </Button>
+            <Button
+              onClick={() => outsideDeliveryMutation.mutate()}
+              disabled={!outsideDeliveryNote.trim() || outsideDeliveryMutation.isPending}
+            >
+              {outsideDeliveryMutation.isPending
+                ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                : <CheckCircle2 className="mr-2 h-4 w-4" />}
+              Conferma consegna avvenuta
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
