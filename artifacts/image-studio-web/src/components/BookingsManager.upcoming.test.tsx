@@ -298,4 +298,61 @@ describe("BookingsManager — prossimo shooting aggiornato", () => {
         .not.toContain("Passata Cliente");
     });
   });
+
+  it("riordina la scheda quando una prenotazione viene spostata oltre la successiva o al passato", async () => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BookingsManager />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(bookingApi.subscribeBookingsForCampaigns).toHaveBeenCalledTimes(1);
+    });
+    const onRows = bookingApi.subscribeBookingsForCampaigns.mock.calls[0][1] as (
+      rows: Booking[],
+      fromCache: boolean,
+    ) => void;
+    const now = Date.now();
+    const closest = booking(
+      "closest",
+      "Shooting inizialmente più vicino",
+      new Date(now + 60 * 60 * 1000),
+    );
+    const next = booking(
+      "next",
+      "Shooting successivo",
+      new Date(now + 3 * 60 * 60 * 1000),
+    );
+
+    act(() => onRows([closest, next], false));
+    expect((await screen.findByTestId("next-shooting-summary")).textContent)
+      .toContain("Shooting inizialmente più vicino Cliente");
+
+    const movedAfterNext = {
+      ...closest,
+      dataShootingInizio: new Date(now + 5 * 60 * 60 * 1000) as never,
+      dataShootingFine: new Date(now + 6 * 60 * 60 * 1000) as never,
+    };
+    act(() => onRows([movedAfterNext, next], false));
+    await waitFor(() => {
+      expect(screen.getByTestId("next-shooting-summary").textContent)
+        .toContain("Shooting successivo Cliente");
+      expect(screen.getByTestId("next-shooting-summary").textContent)
+        .not.toContain("Shooting inizialmente più vicino Cliente");
+    });
+
+    const movedToPast = {
+      ...movedAfterNext,
+      dataShootingInizio: new Date(now - 2 * 60 * 60 * 1000) as never,
+      dataShootingFine: new Date(now - 60 * 60 * 1000) as never,
+    };
+    act(() => onRows([movedToPast, next], false));
+    await waitFor(() => {
+      expect(screen.getByTestId("next-shooting-summary").textContent)
+        .toContain("Shooting successivo Cliente");
+      expect(screen.getByTestId("next-shooting-summary").textContent)
+        .not.toContain("Shooting inizialmente più vicino Cliente");
+    });
+  });
 });
