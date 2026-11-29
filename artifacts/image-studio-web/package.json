@@ -9,6 +9,7 @@
     "serve": "vite preview --config vite.config.ts --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:public-homepage": "vitest run --config vitest.config.ts src/components/PublicContactCard.test.tsx",
+    "test:homepage-images": "pnpm exec playwright test --config playwright.homepage-images.config.ts",
     "test:print-public-contacts": "vitest run --config vitest.config.ts src/pages/public/StampaFotoAversaPage.contacts.test.tsx",
     "test:quote-builder-products": "firebase emulators:exec --project wedding-gallery-397b6 --config ../../firebase.quote-builder-products-e2e.json --only firestore \"pnpm exec playwright test --config playwright.quote-builder-products.config.ts\"",
     "test:quote-builder-lifecycle": "firebase emulators:exec --project wedding-gallery-397b6 --config ../../firebase.quote-builder-lifecycle-e2e.json --only auth,firestore \"pnpm exec playwright test --config playwright.quote-builder-lifecycle.config.ts\"",
