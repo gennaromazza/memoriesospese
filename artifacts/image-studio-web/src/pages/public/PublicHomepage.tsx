@@ -32,6 +32,7 @@ import {
 import { useStudio } from "@/context/StudioContext";
 import HeroSlideshow from "@/components/HeroSlideshow";
 import ActiveBookingCampaigns from "@/components/ActiveBookingCampaigns";
+import HomepageImage from "@/components/HomepageImage";
 import Navigation from "@/components/Navigation";
 import type { BookingCampaignFE } from "@shared/booking-types";
 import { BlogPostStatus, WeddingVideo } from "@shared/schema";
@@ -103,7 +104,6 @@ export default function PublicHomepage() {
     error: studioSettingsError,
   } = useStudio();
   const storyImageUrl = studioSettings.storyImageUrl?.trim() || "";
-  const [storyImageFailed, setStoryImageFailed] = useState(false);
   const publicAddress = studioSettings.address?.trim() || "";
   const publicPhone = studioSettings.phone?.trim() || "";
   const publicEmail = studioSettings.email?.trim() || "";
@@ -120,10 +120,6 @@ export default function PublicHomepage() {
   const [weddingVideos, setWeddingVideos] = useState<any[]>([]);
   const [loadingBlog, setLoadingBlog] = useState(true);
   const [loadingVideos, setLoadingVideos] = useState(true);
-
-  useEffect(() => {
-    setStoryImageFailed(false);
-  }, [storyImageUrl]);
 
   usePrefetchPopularPages();
 
@@ -426,11 +422,10 @@ export default function PublicHomepage() {
                   <Link key={video.id} href="/vision">
                     <div className="bg-white rounded-xl overflow-hidden hover:bg-light-mint/50 transition-all duration-300 hover:shadow-2xl hover:-translate-y-1 cursor-pointer group">
                       <div className="relative aspect-video overflow-hidden">
-                        <img
+                        <HomepageImage
                           src={video.thumbnailUrl}
                           alt={video.title}
-                          className="w-full h-full object-contain"
-                          loading="lazy"
+                          frameClassName="aspect-video bg-[hsl(140_23%_84%)]"
                         />
                         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
                           <div className="w-16 h-16 rounded-full bg-white/90 flex items-center justify-center">
@@ -508,12 +503,11 @@ export default function PublicHomepage() {
                 </Link>
               </div>
             </div>
-            <div className="relative flex min-h-[260px] items-center justify-center overflow-hidden bg-[hsl(200_21%_34%)] md:min-h-[360px]">
-              <img
+            <div className="relative min-h-[260px] overflow-hidden bg-[hsl(200_21%_34%)] md:min-h-[360px]">
+              <HomepageImage
                 src="/images/image-experience/coppia-configura-servizio-matrimonio-1024.webp"
                 alt="Una coppia configura insieme il servizio fotografico del matrimonio"
-                className="max-h-full w-full object-contain"
-                loading="lazy"
+                frameClassName="min-h-[260px] w-full bg-[hsl(200_21%_34%)] md:min-h-[360px]"
               />
               <div className="absolute bottom-5 right-5 rounded-full bg-off-white px-4 py-2 text-sm font-semibold text-[hsl(200_21%_34%)] shadow-lg">
                 Da 2.200 €
@@ -580,27 +574,13 @@ export default function PublicHomepage() {
                 />
               ))
             ) : portfolioPhotos.length > 0 ? (
-              portfolioPhotos.map((photo, index) => (
+              portfolioPhotos.map((photo) => (
                 <Link key={photo.id} href="/portfolio/matrimonio">
                   <div className="rounded-lg overflow-hidden group cursor-pointer">
-                    <img
+                    <HomepageImage
                       src={photo.photoUrl}
                       alt={`${photo.galleryName} - ${photo.jobType}`}
-                      className="w-full h-auto object-contain"
-                      loading="lazy"
-                      onError={(e) => {
-                        console.error(
-                          `[PublicHomepage] Failed to load image ${index + 1}:`,
-                          photo.photoUrl,
-                        );
-                        e.currentTarget.style.display = "none";
-                        e.currentTarget.parentElement!.innerHTML = `<div class="w-full h-full bg-terracotta/15 flex items-center justify-center text-dark-sage text-sm p-4 text-center">Errore caricamento foto</div>`;
-                      }}
-                      onLoad={() => {
-                        console.log(
-                          `[PublicHomepage] Successfully loaded image ${index + 1}`,
-                        );
-                      }}
+                      frameClassName="aspect-square bg-beige/70"
                     />
                   </div>
                 </Link>
@@ -688,19 +668,17 @@ export default function PublicHomepage() {
           <div className="order-1 mx-auto w-full max-w-xl lg:order-2">
             <div className="relative pb-7 pr-5 sm:pb-10 sm:pr-10">
               <div className="overflow-hidden rounded-[2rem] border border-white/15 bg-white p-2 shadow-2xl sm:p-3">
-                <img
+                <HomepageImage
                   src="/images/print-service/printed-memories-table.jpg"
                   alt="Stampe fotografiche disposte su un tavolo"
-                  className="aspect-[4/3] w-full rounded-[1.5rem] object-contain"
-                  loading="lazy"
+                  frameClassName="aspect-[4/3] w-full rounded-[1.5rem] bg-cream/70"
                 />
               </div>
               <div className="absolute bottom-0 right-0 w-[42%] rotate-3 rounded-xl bg-white p-2 shadow-2xl sm:p-3">
-                <img
+                <HomepageImage
                   src="/images/print-service/printed-memories-table.jpg"
                   alt="Fotografie di viaggio stampate su carta fotografica"
-                  className="aspect-square w-full rounded-lg object-contain"
-                  loading="lazy"
+                  frameClassName="aspect-square w-full rounded-lg bg-cream/70"
                 />
                 <p className="px-1 pb-1 pt-2 text-center font-playfair text-xs italic text-blue-gray sm:text-sm">
                   Ricordi da tenere tra le mani
@@ -735,15 +713,13 @@ export default function PublicHomepage() {
       {/* About Preview */}
       <section className="py-12 sm:py-16 md:py-20 bg-cream/30 px-4">
         <div className="max-w-7xl mx-auto">
-          <div className={`grid gap-6 sm:gap-8 md:gap-12 items-center ${storyImageUrl && !storyImageFailed ? "md:grid-cols-2" : "max-w-3xl mx-auto"}`}>
-            {storyImageUrl && !storyImageFailed && (
+          <div className={`grid gap-6 sm:gap-8 md:gap-12 items-center ${storyImageUrl ? "md:grid-cols-2" : "max-w-3xl mx-auto"}`}>
+            {storyImageUrl && (
               <div className="rounded-xl sm:rounded-2xl overflow-hidden shadow-lg animate-slide-up group">
-                <img
+                <HomepageImage
                   src={storyImageUrl}
                   alt="Gennaro Mazzacane - Fotografo Professionista"
-                  className="w-full h-auto object-contain"
-                  loading="lazy"
-                  onError={() => setStoryImageFailed(true)}
+                  frameClassName="aspect-[4/3] bg-cream/70"
                 />
               </div>
             )}
@@ -887,10 +863,10 @@ export default function PublicHomepage() {
             <div className="flex justify-center md:justify-end">
               <div className="relative group max-w-[260px] sm:max-w-sm">
                 <div className="absolute inset-0 bg-white/20 rounded-2xl transform rotate-3 group-hover:rotate-6 transition-transform duration-300" />
-                <img
+                <HomepageImage
                   src={`${import.meta.env.BASE_URL || '/'}images/libro-copertina.jpg`}
                   alt="Lasciati Trasportare - Copertina del Libro"
-                  className="relative w-full max-w-sm rounded-2xl shadow-2xl"
+                  frameClassName="relative aspect-[3/4] w-full max-w-sm rounded-2xl bg-cream/60 shadow-2xl"
                 />
               </div>
             </div>
@@ -966,7 +942,7 @@ export default function PublicHomepage() {
             <div className="grid md:grid-cols-3 gap-6 sm:gap-8">
               {[1, 2, 3].map((i) => (
                 <div key={i} className="bg-off-white rounded-xl shadow-lg overflow-hidden animate-pulse">
-                  <div className="bg-beige h-48" />
+                  <div className="aspect-[4/3] bg-beige" />
                   <div className="p-6">
                     <div className="h-4 bg-beige rounded w-3/4 mb-3" />
                     <div className="h-3 bg-beige rounded w-1/2 mb-4" />
@@ -982,22 +958,21 @@ export default function PublicHomepage() {
                 {blogPosts.map((post) => (
                   <Link key={post.id} href={post.href}>
                     <div className="bg-off-white rounded-xl shadow-lg overflow-hidden hover:shadow-2xl transition-all duration-300 hover:-translate-y-1 cursor-pointer group h-full flex flex-col">
-                      {post.coverImage && (
-                         <div className="aspect-[4/3] overflow-hidden bg-beige">
-                          <img
-                            src={post.coverImage}
-                            alt={post.title}
-                             className="wedding-cover-card-image w-full h-full bg-cream/40 object-contain"
-                             style={weddingCoverPositionStyle(
-                               post.kind === 'blog' ? post.coverImagePosition : post.coverPhotoPosition,
-                               post.kind === 'blog' ? post.coverImageMobilePosition : post.coverPhotoMobilePosition,
-                               post.kind === 'blog' ? post.coverImageCardPosition : post.coverPhotoCardPosition,
-                               post.kind === 'blog' ? post.coverImageCardMobilePosition : post.coverPhotoCardMobilePosition,
-                             )}
-                            loading="lazy"
-                          />
-                        </div>
-                      )}
+                      <div className="overflow-hidden bg-beige">
+                        <HomepageImage
+                          src={post.coverImage}
+                          alt={post.title}
+                          frameClassName="aspect-[4/3] bg-cream/50"
+                          imageClassName="wedding-cover-card-image"
+                          imageStyle={weddingCoverPositionStyle(
+                            post.kind === 'blog' ? post.coverImagePosition : post.coverPhotoPosition,
+                            post.kind === 'blog' ? post.coverImageMobilePosition : post.coverPhotoMobilePosition,
+                            post.kind === 'blog' ? post.coverImageCardPosition : post.coverPhotoCardPosition,
+                            post.kind === 'blog' ? post.coverImageCardMobilePosition : post.coverPhotoCardMobilePosition,
+                          )}
+                          loading="lazy"
+                        />
+                      </div>
                       <div className="p-6 flex-1 flex flex-col">
                         <div className="flex items-center gap-2 text-xs text-blue-gray/80 mb-3">
                           <Calendar className="h-3 w-3" />

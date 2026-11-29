@@ -9,6 +9,7 @@ import {
 import type { BookingCampaignFE } from "@shared/booking-types";
 import { Button } from "@/components/ui/button";
 import { FloralDivider } from "@/components/WeddingIllustrations";
+import HomepageImage from "@/components/HomepageImage";
 
 interface ActiveBookingCampaignsProps {
   campaigns: BookingCampaignFE[];
@@ -51,14 +52,11 @@ export default function ActiveBookingCampaigns({
             return (
               <div className="overflow-hidden rounded-3xl border border-sage/10 bg-off-white shadow-2xl">
                 {campaign.immagineSlider && (
-                  <div className="w-full">
-                    <img
-                      src={campaign.immagineSlider}
-                      alt={campaign.nome}
-                      className="block h-auto max-h-[70vh] w-full bg-cream/40 object-contain"
-                      loading="lazy"
-                    />
-                  </div>
+                  <HomepageImage
+                    src={campaign.immagineSlider}
+                    alt={campaign.nome}
+                    frameClassName="aspect-[4/3] w-full bg-cream/70 sm:aspect-[16/7]"
+                  />
                 )}
 
                 <div className="flex flex-col items-center gap-8 p-6 sm:p-8 md:flex-row md:p-12">
@@ -159,11 +157,10 @@ export default function ActiveBookingCampaigns({
                     >
                       <div className="overflow-hidden rounded-3xl border border-sage/10 bg-off-white shadow-xl">
                         {campaign.immagineSlider && (
-                          <img
+                          <HomepageImage
                             src={campaign.immagineSlider}
                             alt={campaign.nome}
-                            className="block h-auto max-h-[70vh] w-full bg-cream/40 object-contain"
-                            loading="lazy"
+                            frameClassName="aspect-[4/3] w-full bg-cream/70 sm:aspect-[16/7]"
                           />
                         )}
 

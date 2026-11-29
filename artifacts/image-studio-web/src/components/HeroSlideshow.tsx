@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { collection, getDocs, query, orderBy } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { filterActiveSlideshowImages } from '@shared/slideshow-utils';
+import { Image as ImageIcon } from 'lucide-react';
 
 interface SlideshowImage {
   id: string;
@@ -17,6 +18,7 @@ export default function HeroSlideshow() {
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadedImages, setLoadedImages] = useState<Set<number>>(new Set());
+  const [failedImages, setFailedImages] = useState<Set<number>>(new Set());
   const [error, setError] = useState(false);
 
   const preloadImage = useCallback((url: string, index: number) => {
@@ -109,11 +111,20 @@ export default function HeroSlideshow() {
   }
 
   if (error || images.length === 0) {
-    return <div className="absolute inset-0 bg-gradient-to-br from-sage/30 to-mint/40" aria-label="Slideshow non disponibile" />;
+    return (
+      <div
+        className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-cream/70 text-dark-sage"
+        role="img"
+        aria-label="Slideshow non disponibile"
+      >
+        <ImageIcon className="h-8 w-8 opacity-60" aria-hidden="true" />
+        <span className="text-sm">Immagini non disponibili</span>
+      </div>
+    );
   }
 
   return (
-    <div className="absolute inset-0 h-full w-full max-w-full overflow-hidden bg-cream/60 [contain:paint]">
+    <div className="absolute inset-0 h-full w-full max-w-full overflow-hidden bg-cream/70 [contain:paint]">
       {images.map((image, index) => (
         <div
           key={image.id}
@@ -121,13 +132,19 @@ export default function HeroSlideshow() {
             index === currentImageIndex ? 'opacity-100' : 'opacity-0'
           }`}
         >
-          {loadedImages.has(index) ? (
+          {failedImages.has(index) ? (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-cream/70 text-dark-sage">
+              <ImageIcon className="h-8 w-8 opacity-60" aria-hidden="true" />
+              <span className="text-sm">Immagine non disponibile</span>
+            </div>
+          ) : loadedImages.has(index) ? (
             <img
               src={image.url}
               alt={image.alt}
               className="block h-full w-full max-w-full object-contain object-center"
               loading={index === 0 ? "eager" : "lazy"}
               decoding={index === 0 ? "sync" : "async"}
+              onError={() => setFailedImages((prev) => new Set([...prev, index]))}
             />
           ) : (
             <>
@@ -139,10 +156,13 @@ export default function HeroSlideshow() {
                 loading={index === 0 ? "eager" : "lazy"}
                 decoding={index === 0 ? "sync" : "async"}
                 onLoad={() => setLoadedImages(prev => new Set([...prev, index]))}
+                onError={() => setFailedImages((prev) => new Set([...prev, index]))}
               />
             </>
           )}
-          <div className="absolute inset-0 bg-gradient-to-r from-mint/70 to-sage/50 mix-blend-multiply" aria-hidden="true"></div>
+          {!failedImages.has(index) && (
+            <div className="absolute inset-0 bg-gradient-to-r from-mint/45 to-sage/30 mix-blend-multiply" aria-hidden="true" />
+          )}
         </div>
       ))}
     </div>
