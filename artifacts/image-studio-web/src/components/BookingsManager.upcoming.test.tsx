@@ -299,6 +299,79 @@ describe("BookingsManager — prossimo shooting aggiornato", () => {
     });
   });
 
+  it.each(["annullata", "completata"] as const)(
+    "nasconde l'ultimo shooting futuro %s e avvisa se restano prenotazioni passate",
+    async (stato) => {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <BookingsManager />
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(bookingApi.subscribeBookingsForCampaigns).toHaveBeenCalledTimes(1);
+      });
+      const onRows = bookingApi.subscribeBookingsForCampaigns.mock.calls[0][1] as (
+        rows: Booking[],
+        fromCache: boolean,
+      ) => void;
+      const now = Date.now();
+      const future = booking(
+        "last-future",
+        "Ultimo shooting",
+        new Date(now + 3 * 60 * 60 * 1000),
+      );
+      const past = booking(
+        "remaining-past",
+        "Shooting passato",
+        new Date(now - 2 * 60 * 60 * 1000),
+      );
+
+      act(() => onRows([future, past], false));
+      await screen.findByTestId("next-shooting-summary");
+      expect(screen.queryByTestId("no-upcoming-shooting")).toBeNull();
+
+      act(() => onRows([{ ...future, stato }, past], false));
+      await waitFor(() => {
+        expect(screen.queryByTestId("next-shooting-summary")).toBeNull();
+        expect(screen.getByTestId("no-upcoming-shooting").textContent)
+          .toContain("Nessun appuntamento futuro visibile");
+      });
+      expect(screen.getByTestId("booking-card-remaining-past")).toBeTruthy();
+    },
+  );
+
+  it("mantiene lo stato vuoto standard quando non resta alcuna prenotazione", async () => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BookingsManager />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(bookingApi.subscribeBookingsForCampaigns).toHaveBeenCalledTimes(1);
+    });
+    const onRows = bookingApi.subscribeBookingsForCampaigns.mock.calls[0][1] as (
+      rows: Booking[],
+      fromCache: boolean,
+    ) => void;
+    const future = booking(
+      "removed-future",
+      "Shooting rimosso",
+      new Date(Date.now() + 3 * 60 * 60 * 1000),
+    );
+
+    act(() => onRows([future], false));
+    await screen.findByTestId("next-shooting-summary");
+
+    act(() => onRows([], false));
+    await waitFor(() => {
+      expect(screen.getByText("Nessuna prenotazione trovata")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("next-shooting-summary")).toBeNull();
+    expect(screen.queryByTestId("no-upcoming-shooting")).toBeNull();
+  });
+
   it("riordina la scheda quando una prenotazione viene spostata oltre la successiva o al passato", async () => {
     render(
       <QueryClientProvider client={queryClient}>
