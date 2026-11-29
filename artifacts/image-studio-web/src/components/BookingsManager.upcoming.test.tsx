@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Booking } from "@shared/booking-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +18,7 @@ const bookingApi = vi.hoisted(() => ({
   deleteBookingCascade: vi.fn(),
   updateWorkflowState: vi.fn(),
   getWorkflowStateAfterOrderCreation: vi.fn(),
+  search: "?time=all",
 }));
 
 vi.mock("@/lib/bookings", () => ({
@@ -39,7 +40,7 @@ vi.mock("wouter", async (importOriginal) => {
   return {
     ...actual,
     useLocation: () => ["/admin/bookings", vi.fn()],
-    useSearch: () => "",
+    useSearch: () => bookingApi.search,
   };
 });
 
@@ -101,8 +102,13 @@ function booking(
 
 describe("BookingsManager — prossimo shooting aggiornato", () => {
   let queryClient: QueryClient;
+  let originalScrollIntoView: PropertyDescriptor | undefined;
 
   beforeEach(() => {
+    originalScrollIntoView = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollIntoView",
+    );
     vi.clearAllMocks();
     localStorage.clear();
     bookingApi.subscribeBookings.mockReturnValue(bookingApi.stop);
@@ -124,6 +130,119 @@ describe("BookingsManager — prossimo shooting aggiornato", () => {
   afterEach(() => {
     cleanup();
     queryClient.clear();
+    vi.unstubAllGlobals();
+    if (originalScrollIntoView) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        "scrollIntoView",
+        originalScrollIntoView,
+      );
+    } else {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    }
+  });
+
+  it("apre la prenotazione mostrata nella scheda anche quando è in un'altra pagina", async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BookingsManager />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(bookingApi.subscribeBookingsForCampaigns).toHaveBeenCalledTimes(1);
+    });
+    const onRows = bookingApi.subscribeBookingsForCampaigns.mock.calls[0][1] as (
+      rows: Booking[],
+      fromCache: boolean,
+    ) => void;
+    const now = Date.now();
+    const earliest = booking(
+      "earliest",
+      "Prossima",
+      new Date(now + 24 * 60 * 60 * 1000),
+    );
+    const laterBookings = Array.from({ length: 5 }, (_, index) =>
+      booking(
+        `later-${index}`,
+        `Successiva ${index}`,
+        new Date(now + (index + 3) * 24 * 60 * 60 * 1000),
+      ),
+    );
+
+    act(() => onRows([earliest, ...laterBookings], false));
+    await screen.findByTestId("next-shooting-summary");
+    fireEvent.click(screen.getByRole("button", { name: "Meno recenti prima" }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("booking-card-earliest")).toBeNull();
+    });
+    fireEvent.click(screen.getByTestId("button-open-next-shooting"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("booking-card-earliest")).toBeTruthy();
+    });
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      behavior: "smooth",
+      block: "center",
+    });
+  });
+
+  it("mostra l'avviso se il filtro esclude la prenotazione prima del focus", async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    queryClient.setQueryData(["campaigns"], [
+      campaign,
+      { id: "pasqua-2027", nome: "Pasqua 2027", attiva: true },
+    ]);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BookingsManager />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(bookingApi.subscribeBookingsForCampaigns).toHaveBeenCalledTimes(1);
+    });
+    const onRows = bookingApi.subscribeBookingsForCampaigns.mock.calls[0][1] as (
+      rows: Booking[],
+      fromCache: boolean,
+    ) => void;
+    const target = booking(
+      "filtered-target",
+      "Prenotazione da aprire",
+      new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+    );
+    act(() => onRows([target], false));
+    await screen.findByTestId("next-shooting-summary");
+
+    fireEvent.click(screen.getByTestId("button-open-next-shooting"));
+    fireEvent.keyDown(screen.getByTestId("select-time-filter"), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "Impegni Passati" }));
+
+    expect((await screen.findByTestId("next-shooting-notice")).textContent)
+      .toContain("La prenotazione non è più visibile con i filtri attuali");
+    expect(screen.queryByTestId("booking-card-filtered-target")).toBeNull();
+    expect(scrollIntoView).not.toHaveBeenCalledWith({
+      behavior: "smooth",
+      block: "center",
+    });
   });
 
   it("aggiorna la scheda dopo una nuova prenotazione e ignora annullate, completate e passate", async () => {

@@ -932,8 +932,7 @@ export default function BookingsManager({
   );
   const nextBookingId = upcomingBooking?.id || null;
 
-  const handleOpenUpcomingBooking = () => {
-    const bookingId = upcomingBooking?.id;
+  const handleOpenUpcomingBooking = (bookingId: string) => {
     if (!bookingId) return;
 
     const groupIndex = dayGroups.findIndex(group =>
@@ -2197,7 +2196,7 @@ export default function BookingsManager({
             campaignName={getCampaignName(upcomingBooking.campaignId)}
             dateLabel={formatDateTime(upcomingBooking.dataShootingInizio)}
             timeLabel={`${formatTime(upcomingBooking.dataShootingInizio)}–${formatTime(upcomingBooking.dataShootingFine)}`}
-            onOpen={handleOpenUpcomingBooking}
+            onOpen={() => handleOpenUpcomingBooking(upcomingBooking.id)}
           />
         )}
         {summaryBookingNotice && (
@@ -2345,6 +2344,7 @@ export default function BookingsManager({
 
                       return (
                         <Card
+                          data-testid={`booking-card-${booking.id}`}
                           key={booking.id}
                           ref={(el) => {
                             bookingRefs.current[booking.id] = el;
