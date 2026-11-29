@@ -2270,7 +2270,10 @@ export default function BookingsManager({
                                   </div>
                                   <div className="flex flex-wrap items-center justify-end gap-2">
                                     {getStatoBadge(booking, paymentClock)}
-                                    <BookingDepositStatusBadge booking={booking} />
+                                    <BookingDepositStatusBadge
+                                      booking={booking}
+                                      order={getOrderByBookingId(booking.id)}
+                                    />
                                   </div>
                                 </div>
 
@@ -3413,7 +3416,10 @@ export default function BookingsManager({
                   <Label className="text-sm font-medium">Stato Attuale</Label>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     {getStatoBadge(selectedBooking, paymentClock)}
-                    <BookingDepositStatusBadge booking={selectedBooking} />
+                    <BookingDepositStatusBadge
+                      booking={selectedBooking}
+                      order={getOrderByBookingId(selectedBooking.id)}
+                    />
                   </div>
                 </div>
 
