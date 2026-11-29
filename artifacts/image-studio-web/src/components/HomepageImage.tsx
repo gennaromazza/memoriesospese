@@ -12,8 +12,8 @@ interface HomepageImageProps {
 }
 
 /**
- * A stable, editorial image frame for the public homepage. The source is never
- * cropped or stretched; its frame remains in place while loading or unavailable.
+ * A stable image frame for the public homepage. Images fill their frame without
+ * distortion; overflow is cropped while loading and unavailable states stay in place.
  */
 export default function HomepageImage({
   src,
@@ -43,7 +43,7 @@ export default function HomepageImage({
           <img
             src={src}
             alt=""
-            className={`absolute inset-0 block h-full w-full object-contain object-center ${imageClassName}`}
+            className={`absolute inset-0 block h-full w-full object-cover object-center ${imageClassName}`}
             style={imageStyle}
             loading={loading}
             decoding={decoding}

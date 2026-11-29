@@ -141,7 +141,7 @@ export default function HeroSlideshow() {
             <img
               src={image.url}
               alt={image.alt}
-              className="block h-full w-full max-w-full object-contain object-center"
+              className="block h-full w-full max-w-full object-cover object-center"
               loading={index === 0 ? "eager" : "lazy"}
               decoding={index === 0 ? "sync" : "async"}
               onError={() => setFailedImages((prev) => new Set([...prev, index]))}
@@ -152,7 +152,7 @@ export default function HeroSlideshow() {
               <img
                 src={image.url}
                 alt={image.alt}
-                className="absolute inset-0 block h-full w-full max-w-full object-contain object-center"
+                className="absolute inset-0 block h-full w-full max-w-full object-cover object-center"
                 loading={index === 0 ? "eager" : "lazy"}
                 decoding={index === 0 ? "sync" : "async"}
                 onLoad={() => setLoadedImages(prev => new Set([...prev, index]))}

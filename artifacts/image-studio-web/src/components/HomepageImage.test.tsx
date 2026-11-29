@@ -15,7 +15,7 @@ describe("HomepageImage", () => {
 
     const frame = screen.getByRole("img", { name: "Copertina del matrimonio" });
     expect(frame.className).toContain("aspect-[4/3]");
-    expect(container.querySelector("img")?.className).toContain("object-contain");
+    expect(container.querySelector("img")?.className).toContain("object-cover");
 
     fireEvent.error(container.querySelector("img")!);
     expect(screen.getByText("Immagine non disponibile")).toBeTruthy();
