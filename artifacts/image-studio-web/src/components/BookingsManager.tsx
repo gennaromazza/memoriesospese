@@ -332,9 +332,12 @@ export default function BookingsManager({
   const [pendingOrderBookingId, setPendingOrderBookingId] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(initialParams.page);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [pendingSummaryFocusId, setPendingSummaryFocusId] = useState<string | null>(null);
+  const [summaryBookingNotice, setSummaryBookingNotice] = useState<string | null>(null);
   const bookingRefs = useRef<{ [key: string]: HTMLDivElement | null }>({});
   const highlightTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const clearHighlightTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const summaryHighlightTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   // Ref per throttling auto-mark (evita chiamate ripetute)
   const autoMarkTriggeredRef = useRef(false);
@@ -927,6 +930,79 @@ export default function BookingsManager({
     [bookings, paymentClock],
   );
   const nextBookingId = upcomingBooking?.id || null;
+
+  const handleOpenUpcomingBooking = () => {
+    const bookingId = upcomingBooking?.id;
+    if (!bookingId) return;
+
+    const groupIndex = dayGroups.findIndex(group =>
+      group.bookings.some(booking => booking.id === bookingId),
+    );
+    if (!bookings.some(booking => booking.id === bookingId) || groupIndex < 0) {
+      setSummaryBookingNotice(
+        'La prenotazione non è più visibile con i filtri attuali. Cercala per nome oppure seleziona «Tutte le campagne» e rimuovi i filtri attivi.',
+      );
+      return;
+    }
+
+    setSummaryBookingNotice(null);
+    setPendingSummaryFocusId(bookingId);
+    setCurrentPage(Math.floor(groupIndex / ITEMS_PER_PAGE_GROUPS) + 1);
+  };
+
+  // Porta alla pagina corretta e mette a fuoco la scheda senza aggiornare la prenotazione.
+  useEffect(() => {
+    if (!pendingSummaryFocusId) return;
+
+    const groupIndex = dayGroups.findIndex(group =>
+      group.bookings.some(booking => booking.id === pendingSummaryFocusId),
+    );
+    if (groupIndex < 0) {
+      setPendingSummaryFocusId(null);
+      setSummaryBookingNotice(
+        'La prenotazione non è più visibile con i filtri attuali. Cercala per nome oppure seleziona «Tutte le campagne» e rimuovi i filtri attivi.',
+      );
+      return;
+    }
+
+    const targetPage = Math.floor(groupIndex / ITEMS_PER_PAGE_GROUPS) + 1;
+    if (currentPage !== targetPage) {
+      setCurrentPage(targetPage);
+      return;
+    }
+
+    const frame = requestAnimationFrame(() => {
+      const element = bookingRefs.current[pendingSummaryFocusId];
+      if (!element) {
+        setPendingSummaryFocusId(null);
+        setSummaryBookingNotice(
+          'La prenotazione non è più visibile con i filtri attuali. Cercala per nome oppure seleziona «Tutte le campagne» e rimuovi i filtri attivi.',
+        );
+        return;
+      }
+
+      element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setHighlightedId(pendingSummaryFocusId);
+      if (summaryHighlightTimeoutRef.current) {
+        clearTimeout(summaryHighlightTimeoutRef.current);
+      }
+      summaryHighlightTimeoutRef.current = setTimeout(() => {
+        setHighlightedId(current =>
+          current === pendingSummaryFocusId ? null : current,
+        );
+        summaryHighlightTimeoutRef.current = null;
+      }, 3000);
+      setPendingSummaryFocusId(null);
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [pendingSummaryFocusId, dayGroups, currentPage]);
+
+  useEffect(() => () => {
+    if (summaryHighlightTimeoutRef.current) {
+      clearTimeout(summaryHighlightTimeoutRef.current);
+    }
+  }, []);
 
   // 📍 Auto-scroll al prossimo appuntamento quando filtro è "Oggi"
   const autoScrollDoneRef = useRef(false);
@@ -2147,8 +2223,23 @@ export default function BookingsManager({
                   </span>
                 </p>
               </div>
+              <Button
+                type="button"
+                variant="outline"
+                className="shrink-0 border-green-700 text-green-800 hover:bg-green-100"
+                onClick={handleOpenUpcomingBooking}
+                data-testid="button-open-next-shooting"
+              >
+                <Eye className="mr-2 h-4 w-4" />
+                Apri prenotazione
+              </Button>
             </CardContent>
           </Card>
+        )}
+        {summaryBookingNotice && (
+          <Alert data-testid="next-shooting-notice">
+            <AlertDescription>{summaryBookingNotice}</AlertDescription>
+          </Alert>
         )}
         {!upcomingBooking && bookings.length > 0 && (
           <p className="text-sm text-gray-600" data-testid="no-upcoming-shooting">
