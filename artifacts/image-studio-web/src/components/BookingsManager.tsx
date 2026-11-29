@@ -51,6 +51,7 @@ import {
   saveBookingFilters,
   SAVED_BOOKING_FILTERS_KEY,
 } from "@/lib/booking-filter-preferences";
+import { getBookingProductSummary, getUpcomingBookings } from "@/lib/upcoming-booking";
 import { getClienteByEmail } from "@/lib/clienti";
 import {
   getAllOrdersUnreconciled,
@@ -920,23 +921,12 @@ export default function BookingsManager({
     setCurrentPage(1);
   }, [selectedStato, searchQuery, timeFilter, selectionFilter, workflowFilter, sortDirection]);
 
-  // 📍 ID del prossimo appuntamento di oggi (per badge visivo)
-  const nextBookingId = useMemo(() => {
-    if (timeFilter !== 'today') return null;
-    const todayGroup = dayGroups.find(g => g.label === 'Oggi');
-    if (!todayGroup || todayGroup.bookings.length === 0) return null;
-    const now = new Date();
-    const sorted = [...todayGroup.bookings].sort((a, b) => {
-      const tA = getDateFromTimestamp(a.dataShootingInizio)?.getTime() || 0;
-      const tB = getDateFromTimestamp(b.dataShootingInizio)?.getTime() || 0;
-      return tA - tB;
-    });
-    const next = sorted.find(b => {
-      const endTime = getDateFromTimestamp(b.dataShootingFine);
-      return endTime && endTime.getTime() > now.getTime();
-    });
-    return next?.id || null;
-  }, [timeFilter, dayGroups]);
+  // Prossima prenotazione visibile, scelta in base all'orario effettivo e non solo al giorno.
+  const upcomingBooking = useMemo(
+    () => getUpcomingBookings(bookings, paymentClock)[0] || null,
+    [bookings, paymentClock],
+  );
+  const nextBookingId = upcomingBooking?.id || null;
 
   // 📍 Auto-scroll al prossimo appuntamento quando filtro è "Oggi"
   const autoScrollDoneRef = useRef(false);
@@ -950,19 +940,7 @@ export default function BookingsManager({
     const todayGroup = paginatedDayGroups.find(g => g.label === 'Oggi');
     if (!todayGroup || todayGroup.bookings.length === 0) return;
 
-    const now = new Date();
-    const nextBooking = todayGroup.bookings
-      .sort((a, b) => {
-        const tA = getDateFromTimestamp(a.dataShootingInizio)?.getTime() || 0;
-        const tB = getDateFromTimestamp(b.dataShootingInizio)?.getTime() || 0;
-        return tA - tB;
-      })
-      .find(b => {
-        const endTime = getDateFromTimestamp(b.dataShootingFine);
-        return endTime && endTime.getTime() > now.getTime();
-      });
-
-    const targetBooking = nextBooking || todayGroup.bookings[todayGroup.bookings.length - 1];
+    const targetBooking = getUpcomingBookings(todayGroup.bookings, paymentClock)[0];
     if (!targetBooking) return;
 
     autoScrollDoneRef.current = true;
@@ -975,7 +953,7 @@ export default function BookingsManager({
         setTimeout(() => setHighlightedId(null), 3000);
       }
     }, 300);
-  }, [timeFilter, paginatedDayGroups]);
+  }, [timeFilter, paginatedDayGroups, paymentClock]);
 
   // 🔔 Auto-mark bookings in_attesa come visualizzati (per notifiche)
   useEffect(() => {
@@ -2071,7 +2049,7 @@ export default function BookingsManager({
                         setSelectionFilter("all");
                         setCampaignFilter("active");
                         setCampaignFilterNotice(null);
-                        setSortDirection("desc");
+                        setSortDirection("asc");
                         setCurrentPage(1);
                         campaignAutoSelectDoneRef.current = true;
                         toast({
@@ -2133,6 +2111,49 @@ export default function BookingsManager({
           <Alert data-testid="campaign-filter-notice">
             <AlertDescription>{campaignFilterNotice}</AlertDescription>
           </Alert>
+        )}
+        {upcomingBooking && (
+          <Card
+            data-testid="next-shooting-summary"
+            className="border-l-4 border-l-green-600 bg-green-50/70 ring-1 ring-green-200"
+          >
+            <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5">
+              <div className="min-w-0">
+                <div className="mb-2 flex items-center gap-2">
+                  <Badge className="bg-green-700 text-white">PROSSIMO SHOOTING</Badge>
+                  <span className="text-xs text-gray-600">tra le prenotazioni visibili</span>
+                </div>
+                <h3 className="text-lg font-semibold text-blue-gray">
+                  {upcomingBooking.cliente.nome} {upcomingBooking.cliente.cognome}
+                </h3>
+                <p className="text-sm text-gray-700">
+                  {getCampaignName(upcomingBooking.campaignId)}
+                </p>
+                <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-gray-700">
+                  <Calendar className="h-4 w-4 text-sage" />
+                  <span>{formatDateTime(upcomingBooking.dataShootingInizio)}</span>
+                  <span>
+                    {formatTime(upcomingBooking.dataShootingInizio)}–{formatTime(upcomingBooking.dataShootingFine)}
+                  </span>
+                </p>
+                <p className="mt-2 flex items-start gap-2 text-sm text-gray-800">
+                  <Package className="mt-0.5 h-4 w-4 shrink-0 text-sage" />
+                  <span>
+                    {getBookingProductSummary(
+                      upcomingBooking,
+                      getOrderByBookingId(upcomingBooking.id)?.prodotti || [],
+                      products.map((product) => ({ id: product.id, nome: product.nome })),
+                    )}
+                  </span>
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+        {!upcomingBooking && bookings.length > 0 && (
+          <p className="text-sm text-gray-600" data-testid="no-upcoming-shooting">
+            Nessun appuntamento futuro visibile con i filtri correnti.
+          </p>
         )}
         {/* Lista prenotazioni */}
         {isLoading ? (

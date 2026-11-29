@@ -85,7 +85,7 @@ export function getInitialBookingFilters(
       ? 'approved'
       : defaults?.selection || 'all',
     campaign: campaignFromUrl || defaults?.campaign || 'active',
-    sortDir: defaults?.sortDir === 'asc' ? 'asc' : 'desc',
+    sortDir: defaults?.sortDir === 'desc' ? 'desc' : 'asc',
     page: Number.isNaN(parsedPage) || parsedPage < 1 ? 1 : parsedPage,
     hasExplicitFilters,
     campaignFromUrl,

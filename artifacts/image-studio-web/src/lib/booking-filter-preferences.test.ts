@@ -44,6 +44,10 @@ describe('preferenze dei filtri prenotazioni', () => {
     });
   });
 
+  it('ordina cronologicamente per impostazione predefinita', () => {
+    expect(getInitialBookingFilters('', null).sortDir).toBe('asc');
+  });
+
   it('rispetta il filtro esplicito nel link senza sostituire la preferenza salvata', () => {
     saveBookingFilters(storage, { campaign: 'natale-2026', stato: 'all' });
 
