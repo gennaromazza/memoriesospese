@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 const h = vi.hoisted(() => ({
   campaign: {} as any,
   bookings: new Map<string, any>(),
+  products: new Map<string, any>(),
   guards: new Map<string, any>(),
   management: new Map<string, any>(),
   confirmations: new Map<string, any>(),
@@ -47,8 +48,9 @@ function reference(collection: string, id: string): any {
   return {
     id, collection,
     get: async () => ({
-      exists: collection === 'bookingCheckoutHolds' ? h.holds.has(id) : collection === 'bookingConfirmationJobs' ? h.confirmations.has(id) : collection === 'bookingManagementAccess' ? h.management.has(id) : collection !== 'bookings' || h.bookings.has(id),
+      exists: collection === 'bookingCheckoutHolds' ? h.holds.has(id) : collection === 'bookingConfirmationJobs' ? h.confirmations.has(id) : collection === 'bookingManagementAccess' ? h.management.has(id) : collection === 'products' ? h.products.has(id) : collection !== 'bookings' || h.bookings.has(id),
       data: () => collection === 'bookingSlotLocks' ? h.guards.get(id) : collection === 'booking_campaigns' ? h.campaign
+        : collection === 'products' ? h.products.get(id)
         : collection === 'clienti' ? { sourceRefs: { bookingIds: ['booking-1', 'booking-2', 'booking-3'] } }
         : collection === 'bookingCheckoutHolds' ? h.holds.get(id) : collection === 'bookingConfirmationJobs' ? h.confirmations.get(id) : collection === 'bookingManagementAccess' ? h.management.get(id) : h.bookings.get(id),
     }),
@@ -181,7 +183,7 @@ beforeEach(() => {
   h.confirmations.clear();
   h.holds.clear();
   h.depositApproval.mockReset().mockResolvedValue(null);
-  h.bookings.clear(); h.guards.clear(); h.sequence = 0; h.failSave = false; h.trace = []; h.tail = Promise.resolve();
+  h.bookings.clear(); h.products.clear(); h.guards.clear(); h.sequence = 0; h.failSave = false; h.trace = []; h.tail = Promise.resolve();
   h.campaign = {
     nome: 'Campagna test', attiva: true, dataInizio: stamp('2030-12-01'), dataFine: stamp('2030-12-31'),
     orarioApertura: '09:00', orarioPausaInizio: '13:00', orarioPausaFine: '14:00',
@@ -362,6 +364,29 @@ describe('conferma dal cambio stato amministrativo', () => {
 });
 
 describe('creazione pubblica senza acconto', () => {
+  it('salva i componenti del bundle selezionato nella prenotazione', async () => {
+    h.campaign.prodottiDisponibili = ['holy-night'];
+    h.products.set('holy-night', {
+      attivo: true,
+      isBundle: true,
+      bundleItems: [
+        { prodottoNome: 'Album originale', quantita: 1, numeroFoto: 20 },
+        { prodottoNome: 'Stampe originali', quantita: 2, numeroFoto: 10 },
+      ],
+    });
+
+    const response = await request({
+      prodottoId: 'holy-night',
+      prodottoNome: 'Holy Night',
+    });
+
+    expect(response.status).toBe(201);
+    expect(firstBooking().bundleItems).toEqual([
+      { prodottoNome: 'Album originale', quantita: 1, numeroFoto: 20 },
+      { prodottoNome: 'Stampe originali', quantita: 2, numeroFoto: 10 },
+    ]);
+  });
+
   it('does not duplicate a final confirmation already queued for delivery', async () => {
     h.bookings.set('booking-one', { stato: 'confermata', cliente: client, campaignId: 'campaign',
       dataShootingInizio: stamp(start), dataShootingFine: stamp(end) });

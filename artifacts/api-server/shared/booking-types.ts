@@ -215,6 +215,7 @@ export interface Booking {
   // Prodotto scelto (opzionale)
   prodottoId?: string; // null se "da decidere in sede"
   prodottoNome?: string; // Snapshot nome prodotto
+  bundleItems?: BundleItemSnapshot[]; // Snapshot dei componenti del bundle scelto
   
   // Note cliente
   note: string;
@@ -276,6 +277,7 @@ export interface InsertBooking {
   dataShootingFine: Date;
   prodottoId?: string;
   prodottoNome?: string;
+  bundleItems?: BundleItemSnapshot[];
   prodotti?: OrderItem[]; // Multi-prodotto per prenotazioni manuali
   note: string;
   isManual?: boolean; // Flag per prenotazioni manuali (walk-in)

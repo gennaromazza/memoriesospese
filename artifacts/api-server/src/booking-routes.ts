@@ -34,6 +34,7 @@ import { bookingDepositCents } from './booking/cancellation-policy.js';
 import { calendarRecoveryRouter } from './booking/calendar-recovery-routes.js';
 import { checkAdminConfirmation, commitAdminConfirmation, isExpiredUnpaidDepositCancellation } from './booking/admin-status-confirmation.js';
 import { bookingManualRecoveryRouter } from './booking/recovery-manual-routes.js';
+import { getBookingBundleSnapshot } from './booking/bundle-snapshot.js';
 
 const router = express.Router();
 async function requestDepositIfNeeded(req: any, res: express.Response, bookingId: string,
@@ -739,6 +740,7 @@ router.post("/create", requireAdminForManualBooking, async (req, res) => {
 
     // Fix #2: Calc workflow state sync (spread-safe)
     const workflowUpdate = syncBookingWorkflowState("in_attesa");
+    const bundleItems = await getBookingBundleSnapshot(db, prodottoId);
 
     const bookingData: any = {
       campaignId,
@@ -753,6 +755,7 @@ router.post("/create", requireAdminForManualBooking, async (req, res) => {
       dataShootingFine: Timestamp.fromDate(slotEnd),
       prodottoId: prodottoId || null, // Legacy single-product support
       prodottoNome: prodottoNome || null, // Legacy single-product support
+      ...(bundleItems ? { bundleItems } : {}),
       prodotti: prodotti || null, // Multi-product support (OrderItem[])
       note: note || "",
       stato: "in_attesa",
@@ -2673,6 +2676,7 @@ async function createBookingV2(req: express.Request, res: express.Response): Pro
 
     // Step 6: Create booking (same as legacy)
     const workflowUpdate = syncBookingWorkflowState(isManual ? "confermata" : "in_attesa");
+    const bundleItems = await getBookingBundleSnapshot(db, prodottoId);
 
     const bookingData: any = {
       campaignId,
@@ -2686,6 +2690,7 @@ async function createBookingV2(req: express.Request, res: express.Response): Pro
       dataShootingFine: Timestamp.fromDate(slotEnd),
       prodottoId: prodottoId || null,
       prodottoNome: prodottoNome || null,
+      ...(bundleItems ? { bundleItems } : {}),
       prodotti: prodotti || null,
       note: note || "",
       stato: isManual ? "confermata" : "in_attesa", // Auto-approve manual bookings

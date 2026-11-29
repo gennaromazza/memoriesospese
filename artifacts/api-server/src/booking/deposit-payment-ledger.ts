@@ -93,6 +93,9 @@ export async function recordBookingDeposit(
       dataShootingInizio: hold.dataShootingInizio, dataShootingFine: hold.dataShootingFine,
       prodottoId: (approved ? booking!.prodottoId : hold.draft.prodottoId) ?? null,
       prodottoNome: (approved ? booking!.prodottoNome : hold.draft.prodottoNome) ?? null,
+      ...((approved ? booking!.bundleItems : hold.draft.bundleItems)
+        ? { bundleItems: approved ? booking!.bundleItems : hold.draft.bundleItems }
+        : {}),
       note: (approved ? booking!.note : hold.draft.note) || '',
       stato: 'confermata', ...syncBookingWorkflowState('confermata'), confermataDa: 'paypal', confermatail: now,
       acconto: (approved ? Number(booking?.acconto) || 0 : 0) + capture.amountCents / 100, metodoPagamento: 'paypal',

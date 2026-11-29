@@ -103,6 +103,18 @@ it('reconciles money already received for an admin without charging again, inclu
   expect(count('bookings')).toBe(1);
   expect(count('cashMovements')).toBe(movements);
 });
+it('keeps the saved bundle contents when an immediate-deposit booking is confirmed', async () => {
+  const bundleItems = [
+    { prodottoNome: 'Album originale', quantita: 1, numeroFoto: 20 },
+    { prodottoNome: 'Stampe originali', quantita: 2, numeroFoto: 10 },
+  ];
+  store.seed(holdPath, { ...store.value(holdPath), draft: {
+    ...store.value(holdPath).draft, prodottoId: 'bundle', prodottoNome: 'Pacchetto',
+    bundleItems,
+  } });
+  expect(await capture()).toMatchObject({ status: 'paid', bookingConfirmed: true });
+  expect(store.value(`bookings/${bookingId}`).bundleItems).toEqual(bundleItems);
+});
 it('confirms an owned approved booking at the frozen amount, preserving admin edits and idempotent accounting', async () => {
   approvedBooking();
   expect(await createBookingDepositOrder(store.db, client, bookingId, token)).toMatchObject({ paypalOrderId: orderId });

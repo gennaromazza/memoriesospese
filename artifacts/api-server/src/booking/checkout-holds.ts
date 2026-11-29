@@ -8,6 +8,7 @@ import { getAvailableSlotsForDate } from '../calendar-engine/index.js';
 import { CheckoutHoldError, authorizeCheckoutHold, activeCheckoutHoldView, hashCheckoutToken as hashToken } from './checkout-hold-state.js';
 import { isApprovedDepositHold } from './approved-deposit-state.js';
 import { bookingConditionsSnapshot } from '../../shared/booking-conditions.js';
+import { snapshotBookingBundleItems } from './bundle-snapshot.js';
 export { CheckoutHoldError, authorizeCheckoutHold, activeCheckoutHoldView } from './checkout-hold-state.js';
 
 export const CHECKOUT_HOLD_MS = 10 * 60 * 1000;
@@ -35,12 +36,15 @@ export async function createCheckoutHold(db: Firestore, input: BookingCheckoutHo
     throw new CheckoutHoldError(400, 'Dati cliente incompleti');
   }
   let productName: string | null = null;
+  let bundleItems: ReturnType<typeof snapshotBookingBundleItems>;
   if (input.prodottoId) {
     const ids = (campaign.prodottiDisponibili || []).map((p: any) => typeof p === 'string' ? p : p.id);
     if (!ids.includes(input.prodottoId)) throw new CheckoutHoldError(400, 'Prodotto non disponibile per questa campagna');
     const product = await db.collection('products').doc(input.prodottoId).get();
     if (!product.exists || product.data()?.attivo !== true) throw new CheckoutHoldError(400, 'Prodotto non disponibile');
-    productName = product.data()!.nome;
+    const productData = product.data()!;
+    productName = productData.nome;
+    bundleItems = snapshotBookingBundleItems(productData);
   }
   if (!validateCampaign(campaign)) throw new CheckoutHoldError(400, 'Configurazione campagna non valida');
   const date = DateTime.fromJSDate(start, { zone: 'Europe/Rome' });
@@ -57,7 +61,9 @@ export async function createCheckoutHold(db: Firestore, input: BookingCheckoutHo
     bookingConditions: bookingConditionsSnapshot(input.bookingConditionsVersion, campaign),
     cliente: { ...input.cliente, nome: input.cliente.nome.trim(), cognome: input.cliente.cognome.trim(),
       email: input.cliente.email.trim().toLowerCase(), whatsapp: input.cliente.whatsapp.trim() },
-    prodottoId: input.prodottoId || null, prodottoNome: productName, note: input.note || '',
+    prodottoId: input.prodottoId || null, prodottoNome: productName,
+    ...(bundleItems ? { bundleItems } : {}),
+    note: input.note || '',
   };
   const data = await db.runTransaction(async transaction => {
     const currentCampaign = await transaction.get(campaignRef);

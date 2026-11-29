@@ -13,7 +13,7 @@ type ProductChoice = {
   bundleItems?: BundleItemSnapshot[];
 };
 
-export type BookingProductChoice = Pick<Booking, 'prodottoId' | 'prodottoNome'> & {
+export type BookingProductChoice = Pick<Booking, 'prodottoId' | 'prodottoNome' | 'bundleItems'> & {
   prodotti?: ProductChoice[];
 };
 
@@ -73,6 +73,9 @@ export function getBookingProductSummary(
 ): string {
   const resolveBundleSnapshot = (product: ProductChoice): ProductChoice => {
     if (product.bundleItems?.length || !product.prodottoId) return product;
+    if (booking.bundleItems?.length && product.prodottoId === booking.prodottoId) {
+      return { ...product, isBundle: true, bundleItems: booking.bundleItems };
+    }
     const catalogProduct = catalog.find((item) => item.id === product.prodottoId);
     return catalogProduct?.bundleItems?.length
       ? {
@@ -118,8 +121,8 @@ export function getBookingProductSummary(
     const product = resolveBundleSnapshot({
       prodottoId: booking.prodottoId,
       prodottoNome: booking.prodottoNome?.trim() || catalogProduct?.nome,
-      isBundle: catalogProduct?.isBundle,
-      bundleItems: catalogProduct?.bundleItems,
+      isBundle: booking.bundleItems?.length ? true : catalogProduct?.isBundle,
+      bundleItems: booking.bundleItems?.length ? booking.bundleItems : catalogProduct?.bundleItems,
     });
     if (product.prodottoNome?.trim()) return formatProduct(product);
   }

@@ -147,11 +147,15 @@ describe('riserve checkout immediate', () => {
     expect([...store.rows.keys()].some(key => key.startsWith(`${CHECKOUT_HOLDS}/`))).toBe(false);
   });
 
-  it('deriva il nome prodotto dal catalogo senza cambiare l’acconto', async () => {
-    store.seed('products/product', { attivo: true, nome: 'Pacchetto reale', prezzoFinale: 500 });
+  it('salva i componenti del bundle nel draft senza cambiare l’acconto', async () => {
+    store.seed('products/product', { attivo: true, nome: 'Pacchetto reale', prezzoFinale: 500, isBundle: true,
+      bundleItems: [{ prodottoNome: 'Album', quantita: 1, numeroFoto: 20 }, { prodottoNome: 'Stampe', quantita: 2, numeroFoto: 10 }] });
     const hold = await createCheckoutHold(store.db, { ...input, prodottoId: 'product' });
     expect(hold.depositAmountCents).toBe(2000);
-    expect(store.value(`${CHECKOUT_HOLDS}/${hold.bookingId}`).draft.prodottoNome).toBe('Pacchetto reale');
+    expect(store.value(`${CHECKOUT_HOLDS}/${hold.bookingId}`).draft).toMatchObject({
+      prodottoNome: 'Pacchetto reale',
+      bundleItems: [{ prodottoNome: 'Album', quantita: 1 }, { prodottoNome: 'Stampe', quantita: 2 }],
+    });
   });
 
   it('non scrive se il calendario non è leggibile o la campagna cambia durante il controllo', async () => {

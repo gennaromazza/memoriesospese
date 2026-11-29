@@ -121,6 +121,28 @@ describe('prossimo shooting', () => {
     )).toBe('Holy Night — contiene Album ×1, Stampe ×2');
   });
 
+  it('preferisce i componenti salvati nella prenotazione alle modifiche successive del catalogo', () => {
+    expect(getBookingProductSummary(
+      {
+        prodottoId: 'holy-night',
+        prodottoNome: 'Holy Night',
+        bundleItems: [
+          { prodottoNome: 'Album originale', quantita: 1, numeroFoto: 20 },
+          { prodottoNome: 'Stampe originali', quantita: 2, numeroFoto: 10 },
+        ],
+      },
+      [{ prodottoId: 'holy-night', prodottoNome: 'Holy Night', isBundle: true }],
+      [{
+        id: 'holy-night',
+        nome: 'Holy Night',
+        isBundle: true,
+        bundleItems: [
+          { prodottoNome: 'Album aggiornato', quantita: 3, numeroFoto: 30 },
+        ],
+      }],
+    )).toBe('Holy Night — contiene Album originale ×1, Stampe originali ×2');
+  });
+
   it('non aggiunge dettagli bundle ai prodotti singoli', () => {
     expect(getBookingProductSummary(
       { prodottoId: 'album', prodottoNome: 'Album' },
