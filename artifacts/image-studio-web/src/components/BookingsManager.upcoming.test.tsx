@@ -341,6 +341,47 @@ describe("BookingsManager — prossimo shooting aggiornato", () => {
     },
   );
 
+  it("ripristina il riepilogo quando arriva una prenotazione futura dopo sole prenotazioni passate", async () => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BookingsManager />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(bookingApi.subscribeBookingsForCampaigns).toHaveBeenCalledTimes(1);
+    });
+    const onRows = bookingApi.subscribeBookingsForCampaigns.mock.calls[0][1] as (
+      rows: Booking[],
+      fromCache: boolean,
+    ) => void;
+    const now = Date.now();
+    const past = booking(
+      "existing-past",
+      "Shooting già passato",
+      new Date(now - 2 * 60 * 60 * 1000),
+    );
+    const future = booking(
+      "new-future",
+      "Nuovo shooting",
+      new Date(now + 3 * 60 * 60 * 1000),
+    );
+
+    act(() => onRows([past], false));
+    await waitFor(() => {
+      expect(screen.queryByTestId("next-shooting-summary")).toBeNull();
+      expect(screen.getByTestId("no-upcoming-shooting").textContent)
+        .toContain("Nessun appuntamento futuro visibile");
+    });
+
+    act(() => onRows([past, future], false));
+    await waitFor(() => {
+      expect(screen.getByTestId("next-shooting-summary").textContent)
+        .toContain("Nuovo shooting Cliente");
+      expect(screen.queryByTestId("no-upcoming-shooting")).toBeNull();
+    });
+  });
+
   it("mantiene lo stato vuoto standard quando non resta alcuna prenotazione", async () => {
     render(
       <QueryClientProvider client={queryClient}>
