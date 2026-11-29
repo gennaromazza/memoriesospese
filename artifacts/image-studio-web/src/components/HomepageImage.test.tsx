@@ -33,4 +33,19 @@ describe("HomepageImage", () => {
 
     expect(screen.getByText("Immagine in arrivo")).toBeTruthy();
   });
+
+  it("hides decorative images from screen readers", () => {
+    const { container } = render(
+      <HomepageImage
+        src="/decorative-cover.webp"
+        alt="Titolo già mostrato nella card"
+        decorative
+        frameClassName="aspect-square"
+      />,
+    );
+
+    expect(screen.queryByRole("img", { name: "Titolo già mostrato nella card" }))
+      .toBeNull();
+    expect(container.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+  });
 });

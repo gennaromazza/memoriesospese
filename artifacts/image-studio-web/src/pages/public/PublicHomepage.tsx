@@ -428,6 +428,7 @@ export default function PublicHomepage() {
                         <HomepageImage
                           src={video.thumbnailUrl}
                           alt={video.title}
+                          decorative
                           frameClassName="aspect-video bg-[hsl(140_23%_84%)]"
                         />
                         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
@@ -681,6 +682,7 @@ export default function PublicHomepage() {
                 <HomepageImage
                   src="/images/print-service/printed-memories-table.jpg"
                   alt="Fotografie di viaggio stampate su carta fotografica"
+                  decorative
                   frameClassName="aspect-square w-full rounded-lg bg-cream/70"
                 />
                 <p className="px-1 pb-1 pt-2 text-center font-playfair text-xs italic text-blue-gray sm:text-sm">
@@ -965,6 +967,7 @@ export default function PublicHomepage() {
                         <HomepageImage
                           src={post.coverImage}
                           alt={post.title}
+                          decorative
                           frameClassName="aspect-[4/3] bg-cream/50"
                           imageClassName="wedding-cover-card-image"
                           imageStyle={weddingCoverPositionStyle(

@@ -122,3 +122,47 @@ for (const viewport of viewports) {
     expect(Math.abs(campaignButtonAfterLoad.y - campaignButtonBeforeLoad.y)).toBeLessThan(1);
   });
 }
+
+test("la Home espone nomi utili e nasconde le immagini decorative", async ({ page }) => {
+  await page.goto("/");
+
+  const hero = page.getByTestId("homepage-hero-image-frame");
+  await expect(hero.getByRole("img", { name: "Slideshow landscape" })).toBeAttached();
+  await expect(hero.getByRole("img", { name: "Fotografia di matrimonio in evidenza" }))
+    .toHaveCount(0);
+  await expect(
+    hero.locator('img[alt="Fotografia di matrimonio in evidenza"]'),
+  ).toHaveCount(1);
+  await expect(
+    page.getByRole("img", { name: "Campagna con immagine verticale" }),
+  ).toBeAttached();
+  await expect(
+    page.getByRole("img", { name: "Portfolio landscape - matrimonio" }),
+  ).toBeAttached();
+  await expect(page.getByRole("heading", { name: "Image Vision" })).toBeAttached();
+  await expect(
+    page.getByRole("heading", { name: "Il filmato del matrimonio sulla costa" }),
+  ).toBeAttached();
+  await expect(
+    page.getByRole("img", { name: "Il filmato del matrimonio sulla costa" }),
+  ).toHaveCount(0);
+
+  const printImage = page.getByRole("img", {
+    name: "Stampe fotografiche disposte su un tavolo",
+  });
+  await printImage.scrollIntoViewIfNeeded();
+  await expect(printImage).toBeAttached();
+  await expect(
+    page.getByRole("img", { name: "Fotografie di viaggio stampate su carta fotografica" }),
+  ).toHaveCount(0);
+
+  await expect(
+    page.getByRole("heading", { name: "Come scegliere il fotografo di matrimonio" }),
+  ).toBeAttached();
+  await expect(
+    page.getByRole("img", { name: "Come scegliere il fotografo di matrimonio" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Un matrimonio in Costiera" }),
+  ).toHaveCount(1);
+});

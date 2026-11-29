@@ -4,6 +4,7 @@ import { Image as ImageIcon } from "lucide-react";
 interface HomepageImageProps {
   src?: string | null;
   alt: string;
+  decorative?: boolean;
   frameClassName: string;
   imageClassName?: string;
   imageStyle?: CSSProperties;
@@ -18,6 +19,7 @@ interface HomepageImageProps {
 export default function HomepageImage({
   src,
   alt,
+  decorative = false,
   frameClassName,
   imageClassName = "",
   imageStyle,
@@ -34,8 +36,9 @@ export default function HomepageImage({
   return (
     <div
       className={`relative overflow-hidden ${frameClassName}`}
-      role="img"
-      aria-label={alt}
+      role={decorative ? undefined : "img"}
+      aria-label={decorative ? undefined : alt}
+      aria-hidden={decorative ? true : undefined}
     >
       {src && !failed ? (
         <>

@@ -45,10 +45,32 @@ const slideshowFixtures = [
   {
     id: "portrait",
     url: "/images/print-service/printed-memories-table.jpg",
-    alt: "Slideshow portrait",
+    alt: "",
     position: 1,
     jobType: "matrimonio",
     active: true,
+  },
+];
+
+const blogPostFixtures = [
+  {
+    id: "home-blog-post",
+    title: "Come scegliere il fotografo di matrimonio",
+    slug: "scegliere-fotografo",
+    excerpt: "Consigli per scegliere il fotografo giusto.",
+    coverImage: "/images/image-experience/abbraccio-sposa-reportage-matrimonio-1024.webp",
+    publishedAt: { seconds: 1_800_000_000 },
+    status: "published",
+  },
+];
+
+const videoFixtures = [
+  {
+    id: "home-video",
+    title: "Il filmato del matrimonio sulla costa",
+    thumbnailUrl: "/images/image-experience/festa-ricevimento-matrimonio-1024.webp",
+    active: true,
+    createdAt: { seconds: 1_800_000_000 },
   },
 ];
 
@@ -82,7 +104,11 @@ export async function getDocs(queryRef: {
       ? slideshowFixtures
       : queryRef.collection.name === "portfolioSelections"
         ? photoFixtures
-        : [];
+        : queryRef.collection.name === "blogPosts"
+          ? blogPostFixtures
+          : queryRef.collection.name === "weddingVideos"
+            ? videoFixtures
+            : [];
   const docs = records.map((record) => ({
     id: record.id,
     data: () => record,

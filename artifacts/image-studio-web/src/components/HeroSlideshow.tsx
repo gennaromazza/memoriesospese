@@ -42,10 +42,14 @@ export default function HeroSlideshow() {
             const fetchedImages: SlideshowImage[] = [];
             querySnapshot.forEach((doc) => {
               const data = doc.data();
+              const suppliedAlt = typeof data.alt === "string" ? data.alt.trim() : "";
+              const hasUsefulAlt = suppliedAlt && !/^slideshow image$/i.test(suppliedAlt);
               fetchedImages.push({
                 id: doc.id,
                 url: data.url,
-                alt: data.alt || 'Slideshow image',
+                alt: hasUsefulAlt
+                  ? suppliedAlt
+                  : imageJobTypeLabel(data.jobType),
                 position: data.position || 0,
                 jobType: typeof data.jobType === 'string' ? data.jobType : undefined,
                 active: data.active !== false,
@@ -128,12 +132,17 @@ export default function HeroSlideshow() {
       {images.map((image, index) => (
         <div
           key={image.id}
+          aria-hidden={index !== currentImageIndex}
           className={`absolute inset-0 transition-opacity duration-1000 ${
             index === currentImageIndex ? 'opacity-100' : 'opacity-0'
           }`}
         >
           {failedImages.has(index) ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-cream/70 text-dark-sage">
+            <div
+              role="img"
+              aria-label={`${image.alt} (immagine non disponibile)`}
+              className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-cream/70 text-dark-sage"
+            >
               <ImageIcon className="h-8 w-8 opacity-60" aria-hidden="true" />
               <span className="text-sm">Immagine non disponibile</span>
             </div>
@@ -167,4 +176,12 @@ export default function HeroSlideshow() {
       ))}
     </div>
   );
+}
+
+function imageJobTypeLabel(jobType: unknown) {
+  const normalizedJobType = typeof jobType === "string" ? jobType.trim() : "";
+  if (!normalizedJobType || normalizedJobType.toLowerCase() === "matrimonio") {
+    return "Fotografia di matrimonio in evidenza";
+  }
+  return `Fotografia in evidenza: ${normalizedJobType}`;
 }
