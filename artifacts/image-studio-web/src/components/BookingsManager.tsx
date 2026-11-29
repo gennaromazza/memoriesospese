@@ -17,6 +17,7 @@ import { useBookingDepositVerification } from './booking/useBookingDepositVerifi
 
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { BookingCalendarRecoveryPanel } from "./booking/BookingCalendarRecoveryPanel";
+import { UpcomingShootingSummary } from "./UpcomingShootingSummary";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import { useLocation, useSearch } from "wouter";
@@ -51,7 +52,7 @@ import {
   saveBookingFilters,
   SAVED_BOOKING_FILTERS_KEY,
 } from "@/lib/booking-filter-preferences";
-import { getBookingProductSummary, getUpcomingBookings } from "@/lib/upcoming-booking";
+import { getUpcomingBookings } from "@/lib/upcoming-booking";
 import { getClienteByEmail } from "@/lib/clienti";
 import {
   getAllOrdersUnreconciled,
@@ -2189,52 +2190,15 @@ export default function BookingsManager({
           </Alert>
         )}
         {upcomingBooking && (
-          <Card
-            data-testid="next-shooting-summary"
-            className="border-l-4 border-l-green-600 bg-green-50/70 ring-1 ring-green-200"
-          >
-            <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5">
-              <div className="min-w-0">
-                <div className="mb-2 flex items-center gap-2">
-                  <Badge className="bg-green-700 text-white">PROSSIMO SHOOTING</Badge>
-                  <span className="text-xs text-gray-600">tra le prenotazioni visibili</span>
-                </div>
-                <h3 className="text-lg font-semibold text-blue-gray">
-                  {upcomingBooking.cliente.nome} {upcomingBooking.cliente.cognome}
-                </h3>
-                <p className="text-sm text-gray-700">
-                  {getCampaignName(upcomingBooking.campaignId)}
-                </p>
-                <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-gray-700">
-                  <Calendar className="h-4 w-4 text-sage" />
-                  <span>{formatDateTime(upcomingBooking.dataShootingInizio)}</span>
-                  <span>
-                    {formatTime(upcomingBooking.dataShootingInizio)}–{formatTime(upcomingBooking.dataShootingFine)}
-                  </span>
-                </p>
-                <p className="mt-2 flex items-start gap-2 text-sm text-gray-800">
-                  <Package className="mt-0.5 h-4 w-4 shrink-0 text-sage" />
-                  <span>
-                    {getBookingProductSummary(
-                      upcomingBooking,
-                      getOrderByBookingId(upcomingBooking.id)?.prodotti || [],
-                      products,
-                    )}
-                  </span>
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                className="shrink-0 border-green-700 text-green-800 hover:bg-green-100"
-                onClick={handleOpenUpcomingBooking}
-                data-testid="button-open-next-shooting"
-              >
-                <Eye className="mr-2 h-4 w-4" />
-                Apri prenotazione
-              </Button>
-            </CardContent>
-          </Card>
+          <UpcomingShootingSummary
+            booking={upcomingBooking}
+            orderProducts={getOrderByBookingId(upcomingBooking.id)?.prodotti || []}
+            products={products}
+            campaignName={getCampaignName(upcomingBooking.campaignId)}
+            dateLabel={formatDateTime(upcomingBooking.dataShootingInizio)}
+            timeLabel={`${formatTime(upcomingBooking.dataShootingInizio)}–${formatTime(upcomingBooking.dataShootingFine)}`}
+            onOpen={handleOpenUpcomingBooking}
+          />
         )}
         {summaryBookingNotice && (
           <Alert data-testid="next-shooting-notice">
