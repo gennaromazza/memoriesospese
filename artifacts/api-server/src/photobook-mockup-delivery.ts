@@ -63,7 +63,7 @@ async function persistProgress(attachmentRef: DocumentReference, shipmentRef: Do
     if (attachmentDoc.data()?.claim !== claim || shipmentDoc.data()?.mockupTransfer?.claim !== claim) {
       throw new MockupDeliveryError(409, 'Il trasferimento è cambiato durante la verifica');
     }
-    tx.set(attachmentRef, { ...attachmentDoc.data(), status, fileProgress, recoveryClaim: status === 'needs_review' ? null : attachmentDoc.data()?.recoveryClaim, progressUpdatedAt: new Date().toISOString() });
+    tx.set(attachmentRef, { ...attachmentDoc.data(), status, fileProgress, ...(status === 'needs_review' ? { recoveryClaim: null } : {}), progressUpdatedAt: new Date().toISOString() });
     if (shipmentDoc.data()?.mockupTransfer?.status !== 'attached') {
       tx.update(shipmentRef, { mockupTransfer: { status, claim, revision: attachmentDoc.data()?.revision } });
     }

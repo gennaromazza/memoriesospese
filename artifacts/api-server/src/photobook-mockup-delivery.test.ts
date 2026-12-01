@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({ docs: new Map<string, any>(), uploads: [] as string[], remoteFiles: new Map<string, { fileId: string; size: number }>(), failUpload: false, failAtName: '', commitFailedUpload: true, ambiguousName: '', failAfterCommit: false, found: false, afterUpload: null as (() => void) | null, txQueue: Promise.resolve() }));
+function assertFirestoreValues(value: any, path = 'data'): void {
+  if (value === undefined) throw new Error(`Cannot use undefined as a Firestore value (${path})`);
+  if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) assertFirestoreValues(child, `${path}.${key}`);
+  }
+}
 function patch(path: string, value: any) {
   const result = { ...h.docs.get(path) };
   for (const [key, item] of Object.entries(value) as [string, any][]) result[key] = item?.__union ? [...(result[key] || []), ...item.__union] : item;
@@ -17,7 +23,7 @@ vi.mock('./firebase-admin.js', () => ({ db: {
   runTransaction: (run: any) => {
     const result = h.txQueue.then(async () => {
       const writes: (() => void)[] = [];
-      const value = await run({ get: (r: any) => r.get(), set: (r: any, data: any) => writes.push(() => h.docs.set(r.path, data)), update: (r: any, data: any) => writes.push(() => patch(r.path, data)) });
+      const value = await run({ get: (r: any) => r.get(), set: (r: any, data: any) => { assertFirestoreValues(data); writes.push(() => h.docs.set(r.path, data)); }, update: (r: any, data: any) => { assertFirestoreValues(data); writes.push(() => patch(r.path, data)); } });
       writes.forEach(write => write());
       if (h.failAfterCommit && [...h.docs.values()].some((doc: any) => doc.status === 'attached')) { h.failAfterCommit = false; throw new Error('Risposta persa dopo commit'); }
       return value;
@@ -108,6 +114,7 @@ describe('Allegato mockup confermato nella spedizione esistente', () => {
     expect(h.docs.get('labShipments/shipment').files[0].driveFileId).toBe('original-page');
     expect(h.docs.get('labShipments/shipment').mockupSnapshot.revision).toBe(3);
     expect(h.docs.get('labShipments/shipment').status).toBe('da_inviare');
+    expect(h.docs.get('photobooks/book/mockupAttachments/v1-r3').recoveryClaim).toBeNull();
   });
   it.each([{ labId: 'other' }, { jobId: 'other' }, { photobookId: 'other' }, { sourceType: 'print_shop' }, { status: 'inviato' }, { deletedFromDrive: true }, { pageTransfer: { status: 'running' } }, { mockupDispatching: true }])('blocca destinazioni e stati incompatibili %j', async data => {
     Object.assign(h.docs.get('labShipments/shipment'), data);

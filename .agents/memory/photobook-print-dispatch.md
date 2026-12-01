@@ -62,3 +62,9 @@ For background-operation recovery tests, isolate the stale-claim condition from 
 **Why:** A valid recovery fixture can be rejected earlier by a separate safety check, making a generic conflict response look like proof that the stale-claim guard worked.
 
 **How to apply:** Model only the missing/incomplete work needed to trigger the recovery path, and assert both the recovery-specific rejection and the successful confirmed retry.
+
+Nei claim opzionali, campo assente e `null` non sono necessariamente equivalenti: conservare lo stato iniziale durante l'avanzamento e normalizzare solo nelle transizioni previste.
+
+**Why:** Firestore rifiuta `undefined`, ma sostituirlo automaticamente con `null` può far fallire i confronti che proteggono la proprietà dell'operazione.
+
+**How to apply:** Omettere i campi opzionali non presenti nei write; nei test dei trasferimenti, rifiutare ricorsivamente i valori `undefined` come fa Firestore reale.
