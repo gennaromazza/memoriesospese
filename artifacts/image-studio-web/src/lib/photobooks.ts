@@ -57,7 +57,7 @@ export async function getPhotobook(id: string): Promise<Photobook> {
 
 export async function updatePhotobook(
   id: string,
-  data: { name?: string; currentVersion?: number; locked?: boolean; approval?: null; jobId?: string; mockupPath?: 'client' | 'studio' },
+  data: { name?: string; currentVersion?: number; locked?: boolean; archived?: boolean; approval?: null; jobId?: string; mockupPath?: 'client' | 'studio' },
 ): Promise<Photobook> {
   const res = await apiRequest('PATCH', `/api/photobooks/${id}`, data);
   return (await json<{ photobook: Photobook }>(res)).photobook;

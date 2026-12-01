@@ -9,6 +9,8 @@ const fetch = jsonFetch<{
     galleryId?: string | null;
     jobId?: string | null;
     token?: string;
+    archived?: boolean;
+    locked?: boolean;
   };
   code: string;
   warnings: string[];
@@ -28,6 +30,12 @@ function clone<T>(value: T): T {
 function makeDocRef(collectionName: string, id: string) {
   return {
     id,
+    update: async (patch: any) => {
+      const value = h.state[collectionName]?.[id];
+      if (!value) throw new Error('Document missing');
+      Object.assign(value, Object.fromEntries(Object.entries(patch).map(([key, entry]) =>
+        [key, entry === SERVER_TIMESTAMP ? { _seconds: 1 } : entry])));
+    },
     get: async () => {
       const value = h.state[collectionName]?.[id];
       return {
@@ -162,6 +170,46 @@ describe('photobook Job-galleria association', () => {
     await new Promise<void>((resolve, reject) => {
       server.close((error: Error | undefined) => (error ? reject(error) : resolve()));
     });
+  });
+
+  it('archivia e ripristina senza cancellare file o spedizioni né sbloccare le modifiche', async () => {
+    h.state.photobooks.book = {
+      name: 'Album consegnato', currentVersion: 1, versions: [],
+      locked: false, labShipmentId: 'shipment', token: 'existing-token',
+    };
+    h.state.labShipments = { shipment: { status: 'inviato', files: [{ driveFileId: 'original' }] } };
+    const originalShipment = clone(h.state.labShipments.shipment);
+    const archived = await fetch(`${baseUrl}/api/photobooks/book`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived: true }),
+    });
+    expect(archived.status).toBe(200);
+    expect((await archived.json()).photobook).toMatchObject({ archived: true, locked: true, token: 'existing-token' });
+    const restored = await fetch(`${baseUrl}/api/photobooks/book`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived: false }),
+    });
+    expect(restored.status).toBe(200);
+    expect((await restored.json()).photobook).toMatchObject({ archived: false, locked: true });
+    expect(h.state.labShipments.shipment).toEqual(originalShipment);
+    const { sendGmailEmail } = await import('./email-routes.js');
+    const { refreshLabShipmentInstructions } = await import('./lab-shipment-instructions.js');
+    const { deleteDriveFile, uploadStreamToDriveFolder } = await import('./google-drive.js');
+    expect(sendGmailEmail).not.toHaveBeenCalled();
+    expect(refreshLabShipmentInstructions).not.toHaveBeenCalled();
+    expect(deleteDriveFile).not.toHaveBeenCalled();
+    expect(uploadStreamToDriveFolder).not.toHaveBeenCalled();
+  });
+
+  it('rifiuta valori archivio non booleani e impedisce sblocco implicito', async () => {
+    h.state.photobooks.book = { name: 'Consegnato', archived: true, locked: true, currentVersion: 1, versions: [] };
+    for (const [body, status] of [[{ archived: 'yes' }, 400], [{ locked: false }, 409]] as const) {
+      const response = await fetch(`${baseUrl}/api/photobooks/book`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(status);
+      expect(h.state.photobooks.book).toMatchObject({ archived: true, locked: true });
+    }
   });
 
   async function postPhotobook(body: Record<string, unknown>) {

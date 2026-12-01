@@ -71,6 +71,7 @@ function serializeBook(id: string, d: any): any {
     token: d.token,
     currentVersion: d.currentVersion,
     locked: !!d.locked,
+    archived: d.archived === true,
     approval: d.approval
       ? {
           version: d.approval.version,
@@ -1051,7 +1052,17 @@ router.patch('/:id', async (req: Request, res: Response) => {
       updates.currentVersion = req.body.currentVersion;
     }
     if (typeof req.body?.locked === 'boolean') {
+      if (data.archived && req.body.locked === false && req.body?.archived !== false) {
+        return res.status(409).json({ error: 'Ripristina il fotolibro dall’archivio prima di sbloccarlo.' });
+      }
       updates.locked = req.body.locked;
+    }
+    if (req.body?.archived !== undefined) {
+      if (typeof req.body.archived !== 'boolean') {
+        return res.status(400).json({ error: 'Stato archivio non valido' });
+      }
+      updates.archived = req.body.archived;
+      if (req.body.archived) updates.locked = true;
     }
     // Annullamento approvazione cliente (solo admin): riapre la revisione
     if (req.body?.approval === null) {

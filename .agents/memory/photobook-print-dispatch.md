@@ -15,6 +15,12 @@ Il blocco delle modifiche di un fotolibro non equivale all’invio al laboratori
 
 **How to apply:** Mantenere separati gli stati di blocco, trasferimento file ed email. Non richiedere associazioni fittizie a lavori o gallerie per completare il percorso autonomo.
 
+L’archivio dei fotolibri consegnati è distinto dalla coda di stampa: archiviare li rimuove dalla vista operativa senza eliminare contenuti o cambiare le spedizioni. Ripristinare non riapre automaticamente le modifiche.
+
+**Why:** Lo studio vuole nascondere i lavori consegnati, non confondere consegna, blocco delle modifiche e invio al laboratorio.
+
+**How to apply:** Richiedere conferma della consegna, mantenere accessibile l’archivio e separare il ripristino dallo sblocco e da qualsiasi operazione Drive/email.
+
 La ricerca dei fotolibri deve includere anche la coda di stampa: quando una ricerca trova un album bloccato, rendere visibile la coda e filtrarla con gli stessi termini e stato.
 
 **Why:** Una ricerca limitata agli album attivi fa sembrare scomparsi gli album bloccati anche se sono correttamente conservati in coda.

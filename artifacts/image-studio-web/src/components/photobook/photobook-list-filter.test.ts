@@ -38,6 +38,22 @@ const books = [
 ];
 
 describe('filterPhotobookSections', () => {
+  it('separa i consegnati da lista e coda senza perdere la ricerca', () => {
+    const delivered = { ...books[1], archived: true };
+    const result = filterPhotobookSections([books[0], delivered, books[2]], 'alice', 'all', new Map());
+    expect(result.activeBooks.map(b => b.id)).toEqual(['active']);
+    expect(result.archivedBooks.map(b => b.id)).toEqual(['standalone']);
+    expect(result.deliveredBooks.map(b => b.id)).toEqual(['alice']);
+    expect(result.visibleDeliveredBooks.map(b => b.id)).toEqual(['alice']);
+    expect(result.hasArchivedSearchMatches).toBe(false);
+  });
+
+  it('ripristinare un consegnato bloccato lo riporta solo nella coda', () => {
+    const result = filterPhotobookSections([{ ...books[1], archived: false }], '', 'all', new Map());
+    expect(result.deliveredBooks).toEqual([]);
+    expect(result.activeBooks).toEqual([]);
+    expect(result.archivedBooks.map(b => b.id)).toEqual(['alice']);
+  });
   it('trova i fotolibri in coda di stampa e segnala che la coda va aperta', () => {
     const result = filterPhotobookSections(books, 'battesimo alice', 'all', new Map());
     expect(result.visibleArchivedLinkedBooks.map((book) => book.id)).toEqual(['alice']);

@@ -152,6 +152,8 @@ export default function PhotobooksManager({
   const [createMode, setCreateMode] = useState<'linked' | 'standalone'>('linked');
   // The print queue must remain discoverable after navigation and refresh.
   const [showArchived, setShowArchived] = useState(false);
+  const [showDelivered, setShowDelivered] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState<Photobook | null>(null);
   const [newName, setNewName] = useState('');
   const [newGalleryId, setNewGalleryId] = useState('');
   const [newJobId, setNewJobId] = useState('');
@@ -245,6 +247,21 @@ export default function PhotobooksManager({
     },
     onError: (e: any) =>
       toast({ title: 'Errore eliminazione', description: e.message, variant: 'destructive' }),
+  });
+
+  const archiveMutation = useMutation({
+    mutationFn: ({ id, archived }: { id: string; archived: boolean }) => updatePhotobook(id, { archived }),
+    onSuccess: (book) => {
+      queryClient.invalidateQueries({ queryKey: ['/api/photobooks'] });
+      setArchiveTarget(null);
+      toast({
+        title: book.archived ? 'Fotolibro archiviato' : 'Fotolibro ripristinato',
+        description: book.archived
+          ? 'Disponibile nell’archivio consegnati. File, link e spedizioni non sono stati modificati.'
+          : 'Il fotolibro è tornato nella coda di stampa; le modifiche restano bloccate.',
+      });
+    },
+    onError: (e: any) => toast({ title: 'Errore archiviazione', description: e.message, variant: 'destructive' }),
   });
 
   const unlockMutation = useMutation({
@@ -429,6 +446,8 @@ export default function PhotobooksManager({
   const {
     activeBooks,
     archivedBooks,
+    deliveredBooks,
+    visibleDeliveredBooks,
     visibleLinkedBooks,
     visibleStandaloneBooks,
     visibleArchivedLinkedBooks,
@@ -537,7 +556,14 @@ export default function PhotobooksManager({
                         Annulla approvazione
                       </Button>
                     )}
-                    {book.locked ? (
+                    {book.archived ? (
+                      <Button size="sm" variant="outline" className="h-8"
+                        disabled={archiveMutation.isPending}
+                        onClick={() => archiveMutation.mutate({ id: book.id, archived: false })}
+                        data-testid={`button-restore-photobook-${book.id}`}>
+                        Ripristina in coda
+                      </Button>
+                    ) : book.locked ? (
                       <Button
                         size="sm"
                         variant="outline"
@@ -562,6 +588,14 @@ export default function PhotobooksManager({
                         Manda in stampa
                       </Button>
                     )}
+                    {!book.archived && (
+                      <Button size="sm" variant="outline" className="h-8"
+                        disabled={archiveMutation.isPending}
+                        onClick={() => setArchiveTarget(book)}
+                        data-testid={`button-archive-photobook-${book.id}`}>
+                        Archivia consegnato
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="ghost"
@@ -573,13 +607,13 @@ export default function PhotobooksManager({
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   </div>
-                  {book.labShipmentId && (
+                  {!book.archived && book.labShipmentId && (
                     <PhotobookShipmentInfo
                       shipmentId={book.labShipmentId}
                       book={book}
                     />
                   )}
-                  {book.locked && !book.labShipmentId && (
+                  {!book.archived && book.locked && !book.labShipmentId && (
                     <div className="rounded border p-3 text-sm space-y-2">
                       <p>Modifiche bloccate. Nessuna spedizione preparata e nessuna email inviata.</p>
                       <Button size="sm" variant="outline" onClick={() => openLockDialog(book)}>Prepara spedizione laboratorio</Button>
@@ -701,6 +735,26 @@ export default function PhotobooksManager({
           ) : (
             <div className="pb-empty"><BookImage className="h-8 w-8" /><strong>Nessun album attivo.</strong><span>Gli album bloccati restano nella coda di stampa.</span></div>
           )}
+          {deliveredBooks.length > 0 && (
+            <section className="pb-print-queue" data-testid="section-delivered-photobooks">
+              <button type="button" className="pb-queue-toggle"
+                onClick={() => setShowDelivered(!showDelivered)}
+                aria-expanded={showDelivered} data-testid="button-toggle-delivered">
+                {showDelivered ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                <span className="pb-queue-title"><strong>Archivio consegnati</strong><small>Fotolibri rimossi dalla lista operativa, senza cancellare i file</small></span>
+                <span className="pb-queue-count">{deliveredBooks.length}</span>
+              </button>
+              {showDelivered && (
+                <div className="pb-queue-content">
+                  <p className="pb-queue-note">La ricerca e i filtri si applicano anche a questo archivio. Ripristinare non sblocca le modifiche e non invia email.</p>
+                  <div className="pb-book-list">
+                    {visibleDeliveredBooks.length ? visibleDeliveredBooks.map(renderBook)
+                      : <p className="pb-section-empty">Nessun consegnato corrisponde ai filtri.</p>}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
           {archivedBooks.length > 0 && (
             <section className="pb-print-queue" data-testid="section-archived-photobooks">
               <button
@@ -754,6 +808,24 @@ export default function PhotobooksManager({
           )}
         </div>
       )}
+
+      <AlertDialog open={!!archiveTarget} onOpenChange={(open) => { if (!open && !archiveMutation.isPending) setArchiveTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Archivia come consegnato?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Confermi che “{archiveTarget?.name}” è stato consegnato? Verrà nascosto dalla lista operativa e dalla coda di stampa.
+              Potrai ritrovarlo e ripristinarlo nell’Archivio consegnati. File, link cliente e spedizioni resteranno invariati; nessuna email sarà inviata.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={archiveMutation.isPending}>Annulla</AlertDialogCancel>
+            <Button disabled={archiveMutation.isPending} onClick={() => {
+              if (archiveTarget) archiveMutation.mutate({ id: archiveTarget.id, archived: true });
+            }}>{archiveMutation.isPending ? 'Archiviazione…' : 'Conferma archiviazione'}</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Dialog creazione */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

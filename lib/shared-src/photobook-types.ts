@@ -72,6 +72,8 @@ export interface PhotobookApproval {
 
 export interface Photobook {
   id: string;
+  /** Archivio dei consegnati, distinto dal blocco delle modifiche per la stampa. */
+  archived?: boolean;
   name: string;
   /** Galleria sorgente facoltativa per fotolibri autonomi. */
   galleryId?: string | null;
