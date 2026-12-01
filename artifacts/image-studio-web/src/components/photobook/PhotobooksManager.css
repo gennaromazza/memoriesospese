@@ -11,6 +11,23 @@
   color: var(--pb-ink);
 }
 
+/* The same controls must fit the narrow Job sidebar, not just the full dashboard. */
+.pb-job-embedded { min-width: 0; gap: 12px; }
+.pb-job-embedded .pb-page-heading { align-items: flex-start; flex-direction: column; }
+.pb-job-embedded .pb-page-heading h1 { font-size: 20px; }
+.pb-job-embedded .pb-overview { display: none; }
+.pb-job-embedded .pb-book-card-content { display: flex; flex-direction: column; min-width: 0; }
+.pb-job-embedded .pb-book-main { min-width: 0; width: 100%; }
+.pb-job-embedded .pb-book-cover { display: none; }
+.pb-job-embedded .pb-list-toolbar,
+.pb-job-embedded .pb-toolbar-controls { align-items: stretch; flex-direction: column; }
+.pb-job-embedded .pb-book-heading { flex-wrap: wrap; }
+.pb-job-embedded .pb-shipment-summary { flex-wrap: wrap; }
+.pb-job-embedded .pb-shipment-panel-body { padding: 8px; }
+.pb-job-embedded .pb-book-actions { flex-wrap: wrap; }
+.pb-job-embedded .pb-search { min-width: 0; width: 100%; }
+.pb-job-embedded .pb-heading-actions { justify-content: flex-start; }
+
 .pb-page-heading {
   display: flex;
   align-items: center;

@@ -37,6 +37,7 @@ import { copyPhotobookPage, verifyPhotobookDrivePages } from './photobook-drive-
 import { createPhotobookMockupRouter } from './photobook-mockup-routes.js';
 import { createVersionDraft, publishVersion, PhotobookVersionError } from './photobook-version-workflow.js';
 import { newPhotobookOperation, operationAbandoned, watchPhotobookOperation } from './photobook-operation.js';
+import { readPhotobookOperations } from './photobook-operational-links.js';
 
 const router: Router = express.Router();
 
@@ -85,6 +86,13 @@ function serializeBook(id: string, d: any): any {
     mockupNotifications: d.mockupNotifications || {},
     jobId: d.jobId || null,
     labShipmentId: d.labShipmentId || null,
+    ...(d.associationWarnings ? {
+      operationalJobId: d.operationalJobId,
+      associationJobIds: d.associationJobIds,
+      associationWarnings: d.associationWarnings,
+      associatedShipmentIds: d.associatedShipmentIds,
+      operationalShipmentId: d.operationalShipmentId,
+    } : {}),
     versions: (d.versions || []).map((v: any) => ({
       version: v.version,
       label: v.label || null,
@@ -871,11 +879,11 @@ router.get('/mockup-jobs/:jobId', async (req, res): Promise<HttpHandlerResult> =
     const data = job.data()!;
     const ids = [...new Set<string>([...(Array.isArray(data.clientiIds) ? data.clientiIds : []), ...(data.clienteId ? [data.clienteId] : [])])];
     const clients = await Promise.all(ids.map(id => db.collection('clienti').doc(id).get()));
-    const books = await db.collection(BOOKS_COL).where('jobId', '==', job.id).get();
+    const books = (await readPhotobookOperations(db)).filter((book: any) => book.associationJobIds.includes(job.id));
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({
       contacts: clients.filter(c => c.exists).map(c => ({ id: c.id, name: [c.data()!.nome, c.data()!.cognome].filter(Boolean).join(' '), phone: c.data()!.whatsapp || c.data()!.cellulare1 || '' })),
-      books: books.docs.map(b => ({ id: b.id, name: b.data().name, currentVersion: b.data().currentVersion })),
+      books: books.map((b: any) => serializeBook(b.id, b)),
     });
   } catch { res.status(500).json({ error: 'Impossibile caricare i mockup del lavoro' }); }
 });
@@ -886,7 +894,7 @@ router.get('/requests', async (req: Request, res: Response) => {
     const snap = await db.collection(REQUESTS_COL).get();
     const requests = snap.docs
       .map((d) => serializeRequest(d.id, d.data()))
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      .sort((a: any, b: any) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     return res.json({ requests });
   } catch (error) {
     console.error('[photobooks] Errore lista richieste:', error);
@@ -912,32 +920,14 @@ router.patch('/requests/:requestId', async (req: Request, res: Response) => {
   }
 });
 
-/** GET / — lista fotolibri (con backfill lazy di jobId dalla galleria) */
+/** GET / — common read-only overview: never repair historical links on a GET. */
 router.get('/', async (_req: Request, res: Response) => {
   try {
-    const snap = await db.collection(BOOKS_COL).get();
-    const entries = snap.docs.map((d) => ({ id: d.id, ref: d.ref, data: d.data() }));
-
-    // Backfill una tantum: fotolibri esistenti senza jobId → risali da
-    // gallery.jobId e persisti. jobId === null (galleria orfana) viene
-    // ritentato ad ogni lista finché non risolto (o impostato a mano).
-    for (const e of entries) {
-      if (e.data.jobId || !e.data.galleryId) continue;
-      try {
-        const gDoc = await db.collection('galleries').doc(e.data.galleryId).get();
-        const gJobId = (gDoc.exists ? gDoc.data()?.jobId : null) || null;
-        if (gJobId || e.data.jobId === undefined) {
-          await e.ref.update({ jobId: gJobId });
-          e.data.jobId = gJobId;
-        }
-      } catch {
-        // best-effort: il backfill non deve bloccare la lista
-      }
-    }
-
+    const entries = await readPhotobookOperations(db);
     const books = entries
-      .map((e) => serializeBook(e.id, e.data))
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      .map((e: any) => serializeBook(e.id, e))
+      .sort((a: any, b: any) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    res.setHeader('Cache-Control', 'private, no-store');
     return res.json({ photobooks: books });
   } catch (error) {
     console.error('[photobooks] Errore lista:', error);
@@ -990,6 +980,9 @@ router.post('/', async (req: Request, res: Response) => {
     const now = new Date();
     const docData = {
       name: name.trim(),
+      ...(allowAssociationMismatch === true && normalizedGalleryId ? {
+        associationOverride: { jobId: normalizedJobId, galleryId: normalizedGalleryId, galleryJobId: g.jobId || null },
+      } : {}),
       galleryId: normalizedGalleryId || null,
       galleryName: g.name || '',
       clientName:
@@ -1074,9 +1067,7 @@ router.patch('/:id', async (req: Request, res: Response) => {
     }
     // Associazione manuale al lavoro (solo per gallerie orfane senza job)
     if (typeof req.body?.jobId === 'string' && req.body.jobId.trim()) {
-      const jobDoc = await db.collection('jobs').doc(req.body.jobId.trim()).get();
-      if (!jobDoc.exists) return res.status(404).json({ error: 'Lavoro non trovato' });
-      updates.jobId = req.body.jobId.trim();
+      return res.status(409).json({ error: 'Usa Associa esistente nella scheda lavoro per verificare i collegamenti prima di modificarli.' });
     }
     await ref.update(updates);
     const saved = await ref.get();
@@ -1084,6 +1075,48 @@ router.patch('/:id', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('[photobooks] Errore aggiornamento:', error);
     return res.status(500).json({ error: 'Errore interno del server' });
+  }
+});
+
+/** Explicit association, metadata only: never changes Drive or shipment history. */
+router.post('/:id/associate-job', async (req: Request, res: Response) => {
+  const jobId = typeof req.body?.jobId === 'string' ? req.body.jobId.trim() : '';
+  if (!jobId) return res.status(400).json({ error: 'Seleziona un lavoro.' });
+  try {
+    const bookRef = db.collection(BOOKS_COL).doc(req.params.id);
+    await db.runTransaction(async tx => {
+      const [bookDoc, jobDoc] = await Promise.all([
+        tx.get(bookRef), tx.get(db.collection('jobs').doc(jobId)),
+      ]);
+      if (!bookDoc.exists || !jobDoc.exists) throw Object.assign(new Error('Fotolibro o lavoro non trovato.'), { status: 404 });
+      const book = bookDoc.data()!;
+      const galleryDoc = book.galleryId ? await tx.get(db.collection('galleries').doc(book.galleryId)) : null;
+      const related = await tx.get(db.collection('labShipments').where('photobookId', '==', bookRef.id));
+      const linked = book.labShipmentId ? await tx.get(db.collection('labShipments').doc(book.labShipmentId)) : null;
+      const shipments = [...related.docs.map(d => d.data()), ...(linked?.exists ? [linked.data()!] : [])];
+      if ((book.labShipmentId && !linked?.exists) || shipments.some(s =>
+        (s.jobId && s.jobId !== jobId) || (s.photobookId && s.photobookId !== bookRef.id))) {
+        throw Object.assign(new Error('La spedizione storica ha un collegamento diverso o mancante. Verificala prima di associare il fotolibro; nessuna spedizione è stata modificata.'), { status: 409 });
+      }
+      const warnings = [
+        ...(book.jobId && book.jobId !== jobId ? ['Il fotolibro è già collegato a un altro lavoro.'] : []),
+        ...(galleryDoc?.exists ? galleryJobAssociationWarnings(galleryDoc.data(), book.galleryId, jobId, jobDoc.data()) : []),
+        ...(book.galleryId && !galleryDoc?.exists ? ['La galleria originale non è più disponibile.'] : []),
+      ];
+      if (warnings.length && req.body?.confirmMismatch !== true) {
+        throw Object.assign(new Error(warnings.join(' ')), { status: 409, warnings });
+      }
+      tx.update(bookRef, {
+        jobId, updatedAt: FieldValue.serverTimestamp(),
+        ...(req.body?.confirmMismatch === true && galleryDoc?.exists ? {
+          associationOverride: { jobId, galleryId: book.galleryId, galleryJobId: galleryDoc.data()?.jobId || null },
+        } : {}),
+      });
+    });
+    const saved = await bookRef.get();
+    return res.json({ photobook: serializeBook(bookRef.id, saved.data()) });
+  } catch (error: any) {
+    return res.status(error.status || 500).json({ error: error.status ? error.message : 'Impossibile associare il fotolibro.', warnings: error.warnings || [] });
   }
 });
 
@@ -1672,16 +1705,25 @@ router.post('/:id/lab-shipment', async (req: any, res: Response) => {
     catch (error: any) { return res.status(409).json({ error: error.message }); }
 
     // Riusa la spedizione già collegata (retry idempotente), altrimenti creala
-    let shipmentRef = book.labShipmentId
-      ? db.collection('labShipments').doc(book.labShipmentId)
+    const reverseShipments = await db.collection('labShipments').where('photobookId', '==', ref.id).get();
+    if (reverseShipments.docs.length > 1 ||
+      (book.labShipmentId && reverseShipments.docs.some(d => d.id !== book.labShipmentId))) {
+      return res.status(409).json({ error: 'Più collegamenti di spedizione da verificare. Nessuna nuova spedizione è stata creata.' });
+    }
+    const existingShipmentId = book.labShipmentId || reverseShipments.docs[0]?.id;
+    let shipmentRef = existingShipmentId
+      ? db.collection('labShipments').doc(existingShipmentId)
       : null;
     let shipment: any = null;
     if (shipmentRef) {
       const sDoc = await shipmentRef.get();
       if (sDoc.exists) shipment = sDoc.data();
-      else shipmentRef = null;
+      else return res.status(409).json({ error: 'La spedizione collegata non esiste più. Verifica il collegamento prima di creare un nuovo invio.' });
     }
     if (shipment) {
+      if ((shipment.photobookId && shipment.photobookId !== ref.id) || (shipment.jobId && shipment.jobId !== jobId)) {
+        return res.status(409).json({ error: 'La spedizione è collegata a un altro fotolibro o lavoro. Nessun file è stato modificato.' });
+      }
       if (shipment.sentAt || ['inviato', 'in_stampa', 'ricevuto'].includes(shipment.status)) {
         return res.status(409).json({
           error: 'La spedizione è già stata inviata. Per modificarne i file serve prima la conferma esplicita dell’admin.',

@@ -14,6 +14,7 @@ import {
   createPhotobook,
   deletePhotobook,
   updatePhotobook,
+  associatePhotobookJob,
   photobookClientLink,
   createPhotobookLabShipment,
   listPhotobookChangeRequests,
@@ -99,6 +100,9 @@ import {
 } from 'lucide-react';
 import PhotobookTutorial from '@/components/photobook/PhotobookTutorial';
 import { MockupStatusLine } from '@/components/photobook/MockupAdminFlow';
+import PhotobookMockupControls from '@/components/photobook/PhotobookMockupControls';
+import { booksForJob, refreshPhotobookOperations } from '@/lib/photobook-operations';
+import { shipmentHasManualDispatch, shipmentDispatchLabel } from '@/lib/lab-shipment-feedback';
 import './PhotobooksManager.css';
 import LabFileUploader from '@/components/jobs/operativo/LabFileUploader';
 import LabSendFeedback from '@/components/jobs/operativo/LabSendFeedback';
@@ -138,11 +142,14 @@ function associationWarnings(gallery: Gallery | undefined, job: Job | undefined)
 }
 
 export interface PhotobooksManagerProps {
+  /** Same operational UI scoped to a Job, not a second implementation. */
+  jobId?: string;
   loadGalleries?: () => Promise<Gallery[]>;
   loadJobs?: () => Promise<Job[]>;
 }
 
 export default function PhotobooksManager({
+  jobId,
   loadGalleries = () => GalleryService.getAllGalleriesForAdmin(),
   loadJobs = () => getAllJobs(),
 }: PhotobooksManagerProps = {}) {
@@ -176,11 +183,36 @@ export default function PhotobooksManager({
     Record<string, { selected: boolean; note: string }>
   >({});
   const [transferError, setTransferError] = useState<string | null>(null);
+  const [associateOpen, setAssociateOpen] = useState(false);
+  const [associateId, setAssociateId] = useState('');
+  const [confirmAssociation, setConfirmAssociation] = useState(false);
 
-  const { data: books = [], isLoading } = useQuery({
+  const { data: allBooks = [], isLoading, isError: booksError, refetch: reloadBooks } = useQuery({
     queryKey: ['/api/photobooks'],
     queryFn: listPhotobooks,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
+  const books = booksForJob(allBooks, jobId);
+  const associateMutation = useMutation({
+    mutationFn: () => associatePhotobookJob(associateId, jobId!, confirmAssociation),
+    onSuccess: () => {
+      void refreshPhotobookOperations();
+      setAssociateOpen(false);
+      setAssociateId('');
+      setConfirmAssociation(false);
+      toast({ title: 'Fotolibro associato', description: 'Collegamento salvato. Nessun file o invio è stato modificato.' });
+    },
+  });
+  useEffect(() => {
+    // Mounted readers share invalidation even when a mutation updates only the book list.
+    return queryClient.getQueryCache().subscribe(event => {
+      if (event.type === 'updated' && event.query.queryKey[0] === '/api/photobooks'
+        && event.action.type === 'invalidate') {
+        void queryClient.invalidateQueries({ queryKey: ['/api/lab-shipments/job'] });
+      }
+    });
+  }, []);
   useEffect(() => {
     const target = new URLSearchParams(window.location.search).get('photobook');
     if (!target || !books.some(book => book.id === target)) return;
@@ -198,6 +230,7 @@ export default function PhotobooksManager({
   });
   const pendingByBook = new Map<string, number>();
   for (const r of changeRequests) {
+    if (jobId && !books.some(book => book.id === r.photobookId)) continue;
     if (r.status === 'pending') {
       pendingByBook.set(r.photobookId, (pendingByBook.get(r.photobookId) || 0) + 1);
     }
@@ -218,7 +251,7 @@ export default function PhotobooksManager({
   const createMutation = useMutation({
     mutationFn: () => createPhotobook({
       name: newName.trim(),
-      ...(createMode === 'linked' ? { galleryId: newGalleryId, jobId: newJobId } : {}),
+      ...(createMode === 'linked' ? { galleryId: newGalleryId || undefined, jobId: jobId || newJobId } : {}),
       // Il percorso si sceglie dopo, nel passo 3 del mockup: si parte sempre da "lo prepara lo studio".
       mockupPath: 'studio',
       allowAssociationMismatch: associationMismatchConfirmed,
@@ -342,7 +375,7 @@ export default function PhotobooksManager({
     setShipLabId('');
     setShipDesc(`Fotolibro "${book.name}" v${book.currentVersion}`);
     setShipExpiry(String(LAB_SHIPMENT_DEFAULT_EXPIRY_DAYS));
-    setShipJobId('');
+    setShipJobId(book.jobId || book.operationalJobId || jobId || '');
     setShipLabNote('');
     setShipPhotoNotes({});
     setTransferError(null);
@@ -420,7 +453,7 @@ export default function PhotobooksManager({
     setNewGalleryId(galleryId);
     const gallery = galleries.find((item) => item.id === galleryId);
     const linkedJobExists = gallery?.jobId && jobs.some((job) => job.id === gallery.jobId);
-    setNewJobId(linkedJobExists ? gallery!.jobId! : '');
+    setNewJobId(jobId || (linkedJobExists ? gallery!.jobId! : ''));
     setAssociationMismatchConfirmed(false);
   };
 
@@ -455,15 +488,17 @@ export default function PhotobooksManager({
     hasArchivedSearchMatches,
   } = filterPhotobookSections(books, bookSearch, bookFilter, pendingByBook);
   const archivedSearchExpanded = hasArchivedSearchMatches && !archiveSearchDismissed;
-  const isArchivedExpanded = showArchived || archivedSearchExpanded;
+  const isArchivedExpanded = !!jobId || showArchived || archivedSearchExpanded;
   const approvedCount = activeBooks.filter((book) => book.approval?.version === book.currentVersion).length;
 
   const renderBook = (book: Photobook) => {
             const sourceLabel =
               book.galleryName ||
               book.galleryId ||
-              (book.jobId ? 'Senza galleria · lavoro collegato' : 'Fotolibro autonomo');
+              (book.jobId || book.operationalJobId ? 'Senza galleria · lavoro collegato' : 'Fotolibro autonomo');
             const currentVer = book.versions.find((v) => v.version === book.currentVersion);
+            const hasLinkWarnings = !!book.associationWarnings?.length;
+            const shipmentId = book.operationalShipmentId !== undefined ? book.operationalShipmentId : book.labShipmentId;
             return (
               <Card key={book.id} id={`photobook-materials-${book.id}`} tabIndex={-1} className="pb-book-card focus:ring-2 focus:ring-primary focus:outline-none" data-testid={`card-photobook-${book.id}`}>
                 <CardContent className="pb-book-card-content">
@@ -523,12 +558,25 @@ export default function PhotobooksManager({
                     {currentVer?.pageCount ?? 0} pagine · {book.versions.length}{' '}
                     {book.versions.length === 1 ? 'versione' : 'versioni'}
                   </p>
+                  <p className="text-xs text-muted-foreground">
+                    Pagine: {book.approval?.version === book.currentVersion ? 'approvate dal cliente' : currentVer?.pageCount ? 'da approvare' : 'da caricare'}
+                  </p>
+                  {hasLinkWarnings && (
+                    <div role="alert" className="rounded border border-amber-400 p-2 text-sm">
+                      <p className="font-medium">Collegamenti da verificare</p>
+                      {book.associationWarnings!.map(warning => <p key={warning}>{warning}</p>)}
+                      <p>Preparazione e invio bloccati in questa vista: verifica il collegamento dall’editor prima di procedere.</p>
+                    </div>
+                  )}
                   <MockupStatusLine
                     photobookId={book.id}
                     version={book.currentVersion}
                     readOnly={!!book.locked}
                     onAssign={() => navigate(`/admin/photobooks/${book.id}?mockupTab=offer`)}
                   />
+                  {!book.archived && (
+                    <PhotobookMockupControls photobookId={book.id} version={book.currentVersion} readOnly={!!book.locked} />
+                  )}
                   <div className="pb-book-actions">
                     <Button
                       size="sm"
@@ -580,7 +628,7 @@ export default function PhotobooksManager({
                         size="sm"
                         variant="outline"
                         className="h-8"
-                        disabled={lockMutation.isPending}
+                        disabled={lockMutation.isPending || hasLinkWarnings}
                         onClick={() => openLockDialog(book)}
                         data-testid={`button-lock-${book.id}`}
                       >
@@ -607,13 +655,13 @@ export default function PhotobooksManager({
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   </div>
-                  {!book.archived && book.labShipmentId && (
+                  {!book.archived && shipmentId && !hasLinkWarnings && (
                     <PhotobookShipmentInfo
-                      shipmentId={book.labShipmentId}
+                      shipmentId={shipmentId}
                       book={book}
                     />
                   )}
-                  {!book.archived && book.locked && !book.labShipmentId && (
+                  {!book.archived && book.locked && !shipmentId && !hasLinkWarnings && (
                     <div className="rounded border p-3 text-sm space-y-2">
                       <p>Modifiche bloccate. Nessuna spedizione preparata e nessuna email inviata.</p>
                       <Button size="sm" variant="outline" onClick={() => openLockDialog(book)}>Prepara spedizione laboratorio</Button>
@@ -626,21 +674,23 @@ export default function PhotobooksManager({
   };
 
   return (
-    <div className="photobooks-dashboard">
+    <div className={`photobooks-dashboard${jobId ? ' pb-job-embedded' : ''}`} aria-busy={isLoading} data-testid={jobId ? 'job-photobooks' : 'photobooks-manager'}>
       <header className="pb-page-heading">
         <div>
           <p className="pb-eyebrow">GESTIONE · {activeBooks.length} {activeBooks.length === 1 ? 'ALBUM ATTIVO' : 'ALBUM ATTIVI'}</p>
-          <h1>Fotolibri</h1>
-          <p>Una vista ordinata di revisioni, approvazioni e stampa.</p>
+          <h1>{jobId ? 'Fotolibri del lavoro' : 'Fotolibri'}</h1>
+          <p>Pagine, revisioni e stampa. Il mockup è facoltativo: puoi inviare anche solo l’impaginato.</p>
         </div>
         <div className="pb-heading-actions">
-          <PhotobookTutorial />
-          <Button onClick={() => { setCreateMode('linked'); setCreateOpen(true); }} data-testid="button-create-photobook">
+          {!jobId && <PhotobookTutorial />}
+          {jobId && <Button variant="outline" onClick={() => { setAssociateOpen(true); setConfirmAssociation(false); }} data-testid="button-associate-photobook">Associa esistente</Button>}
+          <Button onClick={() => { setCreateMode('linked'); setNewJobId(jobId || ''); setCreateOpen(true); }} data-testid="button-create-photobook">
             <Plus className="h-4 w-4 mr-2" />
             Nuovo fotolibro
           </Button>
         </div>
       </header>
+      {booksError && <div role="alert" className="rounded border border-destructive p-3">Impossibile caricare i fotolibri. <Button variant="outline" onClick={() => void reloadBooks()}>Riprova</Button></div>}
 
       <section className="pb-overview" aria-label="Riepilogo fotolibri">
         <div className="pb-overview-intro">
@@ -827,17 +877,40 @@ export default function PhotobooksManager({
         </AlertDialogContent>
       </AlertDialog>
 
+      <Dialog open={associateOpen} onOpenChange={setAssociateOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Associa fotolibro esistente</DialogTitle>
+            <DialogDescription>Collega esplicitamente l’album a questo lavoro. Non verranno trasferiti file né inviate email.</DialogDescription>
+          </DialogHeader>
+          <label className="text-sm">Fotolibro
+            <select className="mt-1 w-full rounded border p-2" aria-label="Fotolibro da associare" value={associateId}
+              onChange={event => { setAssociateId(event.target.value); setConfirmAssociation(false); associateMutation.reset(); }}>
+              <option value="">Seleziona il fotolibro</option>
+              {allBooks.filter(book => book.jobId !== jobId || book.associationWarnings?.length).map(book =>
+                <option key={book.id} value={book.id}>{book.name}{book.jobId ? ' · già collegato a un altro lavoro' : ''}</option>)}
+            </select>
+          </label>
+          {associateMutation.isError && <p role="alert" className="text-sm text-destructive">{associateMutation.error.message}</p>}
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox checked={confirmAssociation} onCheckedChange={value => setConfirmAssociation(value === true)} />
+            Ho verificato il fotolibro e confermo eventuali differenze tra i clienti o la galleria e questo lavoro.
+          </label>
+          <DialogFooter><Button variant="outline" onClick={() => setAssociateOpen(false)}>Annulla</Button>
+            <Button disabled={!associateId || associateMutation.isPending} onClick={() => associateMutation.mutate()}>Associa al lavoro</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {/* Dialog creazione */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="max-w-xl">
           <DialogHeader>
             <DialogTitle>Nuovo Fotolibro</DialogTitle>
             <DialogDescription>
-              Scegli se collegarlo a un lavoro e a una galleria oppure gestirlo come fotolibro autonomo.
+              {jobId ? 'Il fotolibro sarà collegato a questo lavoro. La galleria e il mockup sono facoltativi.' : 'Scegli se collegarlo a un lavoro e a una galleria oppure gestirlo come fotolibro autonomo.'}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Tipo di fotolibro">
+            {!jobId && <div className="grid grid-cols-2 gap-2" role="group" aria-label="Tipo di fotolibro">
               <Button
                 type="button"
                 variant={createMode === 'linked' ? 'default' : 'outline'}
@@ -859,7 +932,7 @@ export default function PhotobooksManager({
               >
                 Autonomo
               </Button>
-            </div>
+            </div>}
             {createMode === 'standalone' && (
               <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
                 Non serve un lavoro né una galleria. Carica le pagine già impaginate nell’editor;
@@ -899,20 +972,19 @@ export default function PhotobooksManager({
             </div>}
             {createMode === 'linked' && <div className="space-y-2">
               <Label>Lavoro associato</Label>
-              <JobPicker
+              {jobId ? <p className="rounded border p-2 text-sm">Collegato al lavoro corrente</p> : <JobPicker
                 jobs={jobs}
                 value={newJobId}
-                onChange={selectJobForPhotobook}
+                onChange={value => { if (!jobId) selectJobForPhotobook(value); }}
                 loading={jobsLoading}
                 allowNone={false}
                 placeholder="Seleziona il lavoro"
                 testId="select-photobook-job"
-              />
+              />}
               {selectedCreateJob && !photobookJobHasLinkedGalleries(selectedCreateJob) && (
                 <p className="text-xs text-amber-700 flex items-start gap-1.5">
                   <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-                  Questo lavoro non ha ancora gallerie associate: seleziona manualmente la galleria
-                  da usare per il fotolibro.
+                  Questo lavoro non ha ancora gallerie associate: puoi selezionarne una manualmente oppure caricare direttamente le pagine nell’editor.
                 </p>
               )}
               {selectedCreateGalleryBelongsToJob && (
@@ -962,7 +1034,7 @@ export default function PhotobooksManager({
             <Button
               disabled={
                 !newName.trim() ||
-                (createMode === 'linked' && (!newGalleryId || !newJobId)) ||
+                (createMode === 'linked' && !(jobId || newJobId)) ||
                 (createAssociationWarnings.length > 0 && !associationMismatchConfirmed) ||
                 createMutation.isPending
               }
@@ -1393,6 +1465,19 @@ function PhotobookShipmentInfo({
     </div>
   );
 
+  if (shipmentHasManualDispatch(shipment)) return (
+    <details className="pb-shipment-details" data-testid="photobook-shipment-details">
+      <summary className="pb-shipment-summary">Spedizione laboratorio · Invio manuale registrato</summary>
+      <div className="p-3 space-y-2 text-sm">
+        <Badge variant="secondary">{LAB_SHIPMENT_STATUS_LABELS[shipment.status] || shipment.status}</Badge>
+        <LabSendFeedback shipment={shipment} pending={false} />
+        <p>I file sono stati gestiti esternamente dallo studio. Lo storico dei trasferimenti della piattaforma non descrive necessariamente la cartella attuale.</p>
+        {shipment.labNote && <p className="whitespace-pre-wrap">{shipment.labNote}</p>}
+        {shipment.shareableLink && <a className="underline" href={shipment.shareableLink} target="_blank" rel="noopener noreferrer">Apri cartella Drive</a>}
+      </div>
+    </details>
+  );
+
   const expiresDate = tsToDate(shipment.expiresAt);
   const daysLeft = daysUntilExpiry(shipment.expiresAt);
   const expired = shipment.deletedFromDrive || (daysLeft !== null && daysLeft <= 0);
@@ -1437,7 +1522,7 @@ function PhotobookShipmentInfo({
       : shipment.mockupDispatching || transferRunning
         ? 'Preparazione in corso'
         : shipmentAlreadySent
-          ? 'Email inviata'
+          ? shipmentDispatchLabel(shipment) === 'Da inviare' ? 'Stato invio registrato · email non documentata' : shipmentDispatchLabel(shipment)
           : incomplete
             ? 'File da completare'
             : 'Pronta per invio';
@@ -1487,7 +1572,7 @@ function PhotobookShipmentInfo({
           : cleanup?.status === 'needs_review' || (cleanup?.status === 'completed' && cleanup.instructionsUpdated === false)
             ? 'Archiviazione interrotta: puoi riprenderla senza inviare email.'
           : transferAbandoned ? 'Trasferimento interrotto: è disponibile il recupero manuale.'
-          : shipmentAlreadySent ? 'Email al laboratorio inviata.'
+          : shipmentAlreadySent ? shipment.sentAt ? 'Email al laboratorio inviata.' : 'Stato di invio registrato. Nessuna email della piattaforma documentata.'
           : transferRunning ? transfer?.phase === 'verifying'
             ? 'Verifica di tutte le pagine effettivamente presenti su Drive · email non inviata.'
             : transfer?.phase === 'instructions'

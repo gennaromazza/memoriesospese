@@ -20,7 +20,7 @@ export default function OperationalTracksSection({
     <div className="space-y-2" data-testid="operational-tracks">
       <details className="rounded-lg border bg-background">
         <summary className="cursor-pointer px-3 py-2.5 text-sm font-medium">
-          Album, mockup e personalizzazione
+          Fotolibri del lavoro · mockup facoltativo
         </summary>
         <div className="border-t p-3">
           <MockupTrack jobId={jobId} />
@@ -28,7 +28,7 @@ export default function OperationalTracksSection({
       </details>
       <details className="rounded-lg border bg-background">
         <summary className="cursor-pointer px-3 py-2.5 text-sm font-medium">
-          Invii al laboratorio
+          Invio diretto di file al laboratorio
         </summary>
         <div className="border-t p-3">
           <LabTrack jobId={jobId} />

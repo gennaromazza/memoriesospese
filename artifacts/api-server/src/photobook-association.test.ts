@@ -12,6 +12,7 @@ const fetch = jsonFetch<{
     archived?: boolean;
     locked?: boolean;
   };
+  photobooks: Array<{ id: string; jobId?: string; operationalJobId?: string; associationWarnings: string[]; operationalShipmentId?: string }>;
   code: string;
   warnings: string[];
 }>;
@@ -83,6 +84,10 @@ function makeCollection(collectionName: string) {
 vi.mock('./firebase-admin.js', () => ({
   db: {
     collection: (name: string) => makeCollection(name),
+    runTransaction: async (callback: any) => callback({
+      get: (ref: any) => ref.get(),
+      update: (ref: any, data: any) => ref.update(data),
+    }),
   },
   storage: {
     bucket: () => ({
@@ -199,6 +204,61 @@ describe('photobook Job-galleria association', () => {
     expect(refreshLabShipmentInstructions).not.toHaveBeenCalled();
     expect(deleteDriveFile).not.toHaveBeenCalled();
     expect(uploadStreamToDriveFolder).not.toHaveBeenCalled();
+  });
+
+  it('reads the common overview without backfilling historical book or shipment data', async () => {
+    h.state.galleries.linked.jobId = 'withGalleries';
+    h.state.photobooks.legacy = { name: 'Legacy', galleryId: 'linked', currentVersion: 1, versions: [] };
+    h.state.labShipments = { reverse: { photobookId: 'legacy', jobId: 'withGalleries', files: [] } };
+    const before = clone(h.state);
+    const response = await fetch(`${baseUrl}/api/photobooks`);
+    expect(response.status).toBe(200);
+    expect((await response.json()).photobooks[0]).toMatchObject({
+      id: 'legacy', jobId: null, operationalJobId: 'withGalleries',
+      operationalShipmentId: 'reverse', associationWarnings: [],
+    });
+    expect(h.state).toEqual(before);
+  });
+
+  it('associates a standalone album explicitly and idempotently, without changing shipment history', async () => {
+    h.state.photobooks.book = { name: 'Standalone', currentVersion: 1, versions: [], token: 'existing' };
+    h.state.labShipments = { shipment: { photobookId: 'book', files: [{ driveFileId: 'original' }], status: 'da_inviare' } };
+    const before = clone(h.state.labShipments);
+    for (let i = 0; i < 2; i++) {
+      const response = await fetch(`${baseUrl}/api/photobooks/book/associate-job`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId: 'withGalleries' }),
+      });
+      expect(response.status).toBe(200);
+      expect((await response.json()).photobook).toMatchObject({ jobId: 'withGalleries', token: 'existing' });
+    }
+    expect(h.state.labShipments).toEqual(before);
+    const { sendGmailEmail } = await import('./email-routes.js');
+    const { refreshLabShipmentInstructions } = await import('./lab-shipment-instructions.js');
+    expect(sendGmailEmail).not.toHaveBeenCalled();
+    expect(refreshLabShipmentInstructions).not.toHaveBeenCalled();
+  });
+
+  it('requires confirmation for mismatching galleries but never overrides a conflicting historical shipment', async () => {
+    h.state.photobooks.book = { name: 'Mismatch', galleryId: 'unrelated', currentVersion: 1, versions: [] };
+    const request = (confirmMismatch: boolean) => fetch(`${baseUrl}/api/photobooks/book/associate-job`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobId: 'withGalleries', confirmMismatch }),
+    });
+    expect((await request(false)).status).toBe(409);
+    expect(h.state.photobooks.book.jobId).toBeUndefined();
+    expect((await request(true)).status).toBe(200);
+    h.state.labShipments = { other: { photobookId: 'book', jobId: 'other-job' } };
+    const before = clone(h.state);
+    expect((await request(true)).status).toBe(409);
+    expect(h.state).toEqual(before);
+  });
+
+  it('creates an album from a Job without requiring a gallery or mockup configuration', async () => {
+    const result = await postPhotobook({ name: 'Solo impaginato', jobId: 'withoutGalleries', mockupPath: 'studio' });
+    expect(result.status).toBe(200);
+    expect(result.json.photobook).toMatchObject({ jobId: 'withoutGalleries', galleryId: null });
+    expect(h.state.photobooks[result.json.photobook.id].mockupModelSelection).toBeUndefined();
   });
 
   it('rifiuta valori archivio non booleani e impedisce sblocco implicito', async () => {

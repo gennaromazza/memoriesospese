@@ -24,6 +24,8 @@ import { useToast } from "@/hooks/use-toast";
 import LabShipmentItem from "./LabShipmentItem";
 import { getJobShipments, createShipment } from "@/lib/labShipments";
 import { getAllLabs } from "@/lib/labs";
+import { listPhotobooks } from "@/lib/photobooks";
+import { booksForJob } from "@/lib/photobook-operations";
 import { defaultExpandedShipmentId, shipmentPresentation, shipmentDispatchCounts } from "@/lib/lab-shipment-feedback";
 import {
   LAB_SHIPMENT_DEFAULT_EXPIRY_DAYS,
@@ -55,6 +57,13 @@ export default function LabTrack({ jobId }: LabTrackProps) {
   const shipmentsQuery = useQuery<LabShipment[]>({
     queryKey,
     queryFn: () => getJobShipments(jobId),
+    refetchInterval: query => query.state.data?.some(shipment =>
+      shipment.pageTransfer?.status === 'running' || shipment.mockupDispatching) ? 2500 : false,
+  });
+  const booksQuery = useQuery({
+    queryKey: ['/api/photobooks'],
+    queryFn: listPhotobooks,
+    staleTime: 0,
   });
 
   const labsQuery = useQuery<Lab[]>({
@@ -89,7 +98,9 @@ export default function LabTrack({ jobId }: LabTrackProps) {
       }),
   });
 
-  const shipments = shipmentsQuery.data || [];
+  const representedIds = new Set(booksForJob(booksQuery.data || [], jobId)
+    .flatMap(book => book.associatedShipmentIds || (book.labShipmentId ? [book.labShipmentId] : [])));
+  const shipments = (shipmentsQuery.data || []).filter(shipment => !representedIds.has(shipment.id));
   const labs = labsQuery.data || [];
   const shipmentCards = useMemo(() => shipmentPresentation(shipments), [shipments]);
   const defaultShipmentId = defaultExpandedShipmentId(
@@ -111,7 +122,7 @@ export default function LabTrack({ jobId }: LabTrackProps) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 font-semibold text-gray-900">
           <Printer className="h-5 w-5 text-[#8b5a3c]" />
-          Laboratorio di stampa
+          Invii diretti al laboratorio
         </h3>
         <Button
           size="sm"
@@ -120,9 +131,10 @@ export default function LabTrack({ jobId }: LabTrackProps) {
           data-testid="button-new-shipment"
         >
           <Plus className="h-4 w-4 mr-1" />
-          Nuova spedizione
+          Nuovo invio diretto
         </Button>
       </div>
+      <p className="text-xs text-muted-foreground">Carica e invia i file senza creare un fotolibro, senza mockup e senza revisione cliente. Gli invii collegati a un fotolibro si gestiscono nella sua scheda.</p>
       {shipments.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" data-testid="shipment-summary" aria-live="polite">
           <span className="font-medium text-foreground">{shipments.length} spedizioni</span>
@@ -152,7 +164,12 @@ export default function LabTrack({ jobId }: LabTrackProps) {
       ) : (
         <div className="space-y-2">
           {shipmentCards.map(({ shipment, sequence }) => (
-            <LabShipmentItem
+            shipment.sourceType === 'photobook' || shipment.photobookId ? (
+              <div key={shipment.id} role="alert" className="rounded border border-amber-400 p-3 text-sm">
+                <p>{shipment.descrizione || 'Spedizione fotolibro'} · Collegamento da verificare nella sezione Fotolibri. Nessun nuovo invio necessario.</p>
+                <a className="underline" href="/admin?tab=photobooks">Apri Fotolibri</a>
+              </div>
+            ) : <LabShipmentItem
               key={shipment.id}
               shipment={shipment}
               labs={labs}

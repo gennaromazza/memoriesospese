@@ -4,7 +4,7 @@ export type PhotobookListFilter = 'all' | 'attention' | 'approved';
 
 type SearchablePhotobook = Pick<
   Photobook,
-  'id' | 'locked' | 'archived' | 'jobId' | 'galleryId' | 'name' | 'clientName' | 'galleryName' | 'approval' | 'currentVersion'
+  'id' | 'locked' | 'archived' | 'jobId' | 'operationalJobId' | 'galleryId' | 'name' | 'clientName' | 'galleryName' | 'approval' | 'currentVersion'
 >;
 
 export function filterPhotobookSections<T extends SearchablePhotobook>(
@@ -34,7 +34,7 @@ export function filterPhotobookSections<T extends SearchablePhotobook>(
   const deliveredBooks = books.filter((book) => book.archived === true);
   const activeBooks = books.filter((book) => !book.archived && !book.locked);
   const archivedBooks = books.filter((book) => !book.archived && book.locked);
-  const isStandalone = (book: T) => !book.jobId && !book.galleryId;
+  const isStandalone = (book: T) => !book.jobId && !book.operationalJobId && !book.galleryId;
   const activeLinkedBooks = activeBooks.filter((book) => !isStandalone(book));
   const activeStandaloneBooks = activeBooks.filter(isStandalone);
   const archivedLinkedBooks = archivedBooks.filter((book) => !isStandalone(book));

@@ -16,6 +16,12 @@ prova non aveva necessità di simulare.
 consentire soltanto fixture locali e simulare esplicitamente ogni confine
 provider. Verificare che ripristinare i mock non riabiliti la rete reale.
 
+Le sostituzioni dei moduli nei test browser dipendono anche dal percorso d’importazione: estrarre un componente e importare un provider con un percorso relativo può aggirare uno stub registrato solo tramite alias.
+
+**Why:** Un componente mockup non ancora aperto può comunque inizializzare Firebase e analytics al momento dell’importazione; il solo rendering condizionale non isola i provider.
+
+**How to apply:** Allineare i percorsi d’importazione agli stub del fixture e mantenere la guardia sulle richieste esterne. Attendere il caricamento di lista e spedizioni prima di aprire i dettagli nei test, non soltanto la comparsa dell’intestazione.
+
 **Come applicare:** usare l'emulatore Firestore (pattern in `playwright.emulator.config.ts` + guardia `FIRESTORE_EMULATOR_HOST` nel fixture PRIMA di importare l'Admin SDK). Avvio: `firebase emulators:exec --only firestore --project wedding-gallery-397b6 "FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npx playwright test --config playwright.emulator.config.ts"` con Java nel PATH (nix store, adoptopenjdk 11). Il client Vite si collega all'emulatore solo con `VITE_FIRESTORE_EMULATOR_HOST` (opt-in, solo DEV).
 
 **Trappola HMR:** una seconda istanza dev (porta ≠5000) non può fare il bind della porta HMR 24678 → il client Vite entra in loop di reload che azzera lo stato React durante i test. Fix: `VITE_HMR_PORT` dedicata (gestita in server/index.ts).

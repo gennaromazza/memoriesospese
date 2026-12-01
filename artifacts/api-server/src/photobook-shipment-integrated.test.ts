@@ -134,8 +134,10 @@ async function showPrintQueue(page: Page, expandShipmentDetails = true) {
   const toggle = page.getByTestId('button-toggle-archived');
   // The redesigned manager keeps locked albums in a collapsed print queue.
   await browserExpect(page.getByTestId('button-create-photobook')).toBeVisible();
+  await browserExpect(page.getByTestId('photobooks-manager')).toHaveAttribute('aria-busy', 'false');
   if (await toggle.count() && await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
   if (expandShipmentDetails) {
+    await browserExpect(page.getByText('Caricamento spedizione…', { exact: true })).toHaveCount(0);
     const panels = await page.getByTestId('photobook-shipment-details').all();
     for (const panel of panels) {
       await ensureShipmentDetailsOpen(panel);
@@ -2321,6 +2323,78 @@ it('restituisce 503 e consente il retry per spedizioni di un lavoro e di un ordi
     expect(services.deletedDriveFolders).toContain(shipment.folderId);
   }
 });
+
+it('lavoro e lista condividono album e invii, mantenendo semplice l’invio diretto senza mockup', async () => {
+  resetIntegratedServices();
+  services.docs.set('jobs/job-fixture', { nomeEvento: 'Lavoro di prova', galleryIds: ['legacy-gallery'] });
+  services.docs.set('galleries/legacy-gallery', { name: 'Galleria storica', jobId: 'job-fixture' });
+  const base = { currentVersion: 1, versions: [{ version: 1, status: 'published', pageCount: 0 }], token: 'isolated-book-token', createdAt: Timestamp.now(), updatedAt: Timestamp.now() };
+  services.docs.set('photobooks/manual-book', { ...base, name: 'Album manuale', jobId: 'job-fixture', locked: true, labShipmentId: 'manual-shipment' });
+  services.docs.set('photobooks/legacy-book', { ...base, name: 'Album da galleria', galleryId: 'legacy-gallery' });
+  services.docs.set('photobooks/standalone-book', { ...base, name: 'Album da associare' });
+  services.docs.set('photobooks/delivered-book', { ...base, name: 'Album consegnato', archived: true, locked: true, jobId: 'job-fixture' });
+  services.docs.set('labShipments/manual-shipment', {
+    sourceType: 'photobook', photobookId: 'manual-book', jobId: 'job-fixture', status: 'inviato', files: [],
+    manualDispatch: { source: 'studio_confirmation', filesManagedManually: true, emailSentManually: true, actualSentAt: null },
+  });
+  services.docs.set('labShipments/direct-shipment', {
+    sourceType: 'job', jobId: 'job-fixture', descrizione: 'File da inviare direttamente',
+    status: 'da_inviare', labId: 'lab-fixture', labNome: 'Laboratorio isolato', labEmail: 'lab@example.test',
+    driveFolderId: 'direct-folder', shareableLink: 'https://drive.invalid/direct-folder', expiryDays: 20,
+    createdAt: Timestamp.now(), files: [{ driveFileId: 'direct-file', name: 'impaginato-originale.pdf', size: 100 }],
+  });
+  const page = await context!.newPage();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${origin}/job-fixture`);
+  await browserExpect(page.getByTestId('card-photobook-legacy-book')).toBeVisible();
+  await browserExpect(page.getByTestId('card-photobook-delivered-book')).toHaveCount(0);
+  await browserExpect(page.getByTestId('card-photobook-manual-book')).toContainText('Invio manuale registrato');
+  await browserExpect(page.getByTestId('shipment-manual-shipment')).toHaveCount(0);
+  await browserExpect(page.getByTestId('button-new-shipment')).toHaveText('Nuovo invio diretto');
+  expect(services.docs.get('photobooks/legacy-book').jobId).toBeUndefined();
+
+  await page.getByTestId('button-associate-photobook').click();
+  await page.getByLabel('Fotolibro da associare').selectOption('standalone-book');
+  await page.getByRole('button', { name: 'Associa al lavoro', exact: true }).click();
+  await browserExpect(page.getByTestId('card-photobook-standalone-book')).toBeVisible();
+  expect(services.docs.get('photobooks/standalone-book').jobId).toBe('job-fixture');
+  expect(services.emails).toHaveLength(0);
+  expect(services.uploads).toHaveLength(0);
+
+  await page.getByTestId('button-create-photobook').click();
+  await page.getByTestId('input-photobook-name').fill('Album solo impaginato');
+  await page.getByTestId('button-confirm-create-photobook').click();
+  await browserExpect(page).toHaveURL(/\/admin\/photobooks\//);
+  const created = [...services.docs.entries()].find(([key, value]) => key.startsWith('photobooks/') && value.name === 'Album solo impaginato')!;
+  expect(created[1]).toMatchObject({ jobId: 'job-fixture', galleryId: null });
+
+  await page.goto(`${origin}/job-fixture`);
+  await page.getByTestId('shipment-toggle-direct-shipment').click();
+  // A single generic shipment is already expanded by default; open only if needed.
+  const sendButton = page.getByTestId('button-send-direct-shipment');
+  if (!(await sendButton.isVisible())) await page.getByTestId('shipment-toggle-direct-shipment').click();
+  await browserExpect(sendButton).toBeEnabled();
+  await sendButton.click();
+  await browserExpect(page.getByTestId('shipment-direct-shipment')).toContainText('Ultima email inviata');
+  expect(services.emails).toHaveLength(1);
+  expect([...services.docs.keys()].filter(key => key.includes('/mockups/'))).toEqual([]);
+
+  await page.goto(origin);
+  await showPrintQueue(page, false);
+  await browserExpect(page.getByTestId('card-photobook-manual-book')).toContainText('Invio manuale registrato');
+  await browserExpect(page.getByTestId(`card-photobook-${created[0].split('/')[1]}`)).toBeVisible();
+  await page.goto(`${origin}/job-fixture`);
+  await browserExpect(page.getByTestId('card-photobook-standalone-book')).toBeVisible();
+  const overflow = await page.evaluate(() => {
+    const w = globalThis as any;
+    return w.document.documentElement.scrollWidth > w.innerWidth + 2;
+  });
+  expect(overflow).toBe(false);
+  await page.getByTestId('button-toggle-delivered').click();
+  await browserExpect(page.getByTestId('card-photobook-delivered-book')).toBeVisible();
+  expect(services.emails).toHaveLength(1);
+  await page.close();
+}, 60_000);
 
 it('mostra la spedizione compatta e mantiene testo e azioni nei limiti dello schermo mobile', async () => {
   resetIntegratedServices();

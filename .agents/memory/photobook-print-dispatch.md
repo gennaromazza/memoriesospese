@@ -15,6 +15,12 @@ Il blocco delle modifiche di un fotolibro non equivale all’invio al laboratori
 
 **How to apply:** Mantenere separati gli stati di blocco, trasferimento file ed email. Non richiedere associazioni fittizie a lavori o gallerie per completare il percorso autonomo.
 
+Lo studio usa spesso l’invio diretto dei file al laboratorio senza creare mockup né sottoporre pagine alla revisione cliente: questo percorso deve restare semplice e indipendente.
+
+**Why:** L’utente ha chiarito che non tutti i libri vengono gestiti con mockup o revisione; l’unificazione delle viste non deve trasformare queste funzioni facoltative in prerequisiti.
+
+**How to apply:** Conservare un’azione esplicita di invio diretto e non convertire le spedizioni generiche in fotolibri. Verificare il percorso senza mockup oltre a quello dei fotolibri collegati.
+
 Una conferma esplicita di invio esterno dello studio vale come invio manuale, non come email spedita dalla piattaforma. Non inventare la data effettiva né una scadenza Drive quando non sono note.
 
 **Why:** Lo studio può sostituire manualmente i file e contattare il laboratorio fuori dalla piattaforma; il vecchio inventario non giustifica un nuovo invio e una scadenza automatica rischia di eliminare materiali ancora necessari.

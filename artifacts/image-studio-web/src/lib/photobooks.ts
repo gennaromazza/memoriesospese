@@ -63,6 +63,11 @@ export async function updatePhotobook(
   return (await json<{ photobook: Photobook }>(res)).photobook;
 }
 
+export async function associatePhotobookJob(id: string, jobId: string, confirmMismatch = false): Promise<Photobook> {
+  const res = await apiRequest('POST', `/api/photobooks/${encodeURIComponent(id)}/associate-job`, { jobId, confirmMismatch });
+  return (await json<{ photobook: Photobook }>(res)).photobook;
+}
+
 export async function notifyPhotobookMockup(id: string, event: 'approved' | 'confirmed'): Promise<{ state: string }> {
   return json(await apiRequest('POST', `/api/photobooks/${id}/notify-${event}-mockup`, {}));
 }

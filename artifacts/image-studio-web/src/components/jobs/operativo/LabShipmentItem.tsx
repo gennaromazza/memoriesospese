@@ -52,6 +52,7 @@ import {
   type LabShipmentStatus,
 } from "@shared/lab-types";
 import { shipmentAccentHue, shipmentHasManualDispatch, shipmentDispatchLabel } from "@/lib/lab-shipment-feedback";
+import { refreshPhotobookOperations } from "@/lib/photobook-operations";
 
 interface LabShipmentItemProps {
   shipment: LabShipment;
@@ -98,7 +99,7 @@ export default function LabShipmentItem({
 }: LabShipmentItemProps) {
   const { toast } = useToast();
   const queryKey = ["/api/lab-shipments/job", jobId];
-  const invalidate = () => queryClient.invalidateQueries({ queryKey });
+  const invalidate = () => refreshPhotobookOperations();
 
   const [selectedLabId, setSelectedLabId] = useState(shipment.labId || "");
   const [uploading, setUploading] = useState(false);

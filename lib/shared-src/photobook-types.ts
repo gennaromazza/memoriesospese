@@ -110,6 +110,12 @@ export interface Photobook {
    * spedizione laboratorio al momento del "Manda in Stampa".
    */
   jobId?: string | null;
+  /** Read-only operational links; never persisted as inferred associations. */
+  operationalJobId?: string | null;
+  associationJobIds?: string[];
+  associationWarnings?: string[];
+  associatedShipmentIds?: string[];
+  operationalShipmentId?: string | null;
   /**
    * Spedizione laboratorio collegata (labShipments): impostata quando le
    * pagine vengono trasferite su Google Drive per la stampa. Evita doppie
