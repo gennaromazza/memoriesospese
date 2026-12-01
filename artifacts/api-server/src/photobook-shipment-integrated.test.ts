@@ -2326,16 +2326,22 @@ it('restituisce 503 e consente il retry per spedizioni di un lavoro e di un ordi
 
 it('lavoro e lista condividono album e invii, mantenendo semplice l’invio diretto senza mockup', async () => {
   resetIntegratedServices();
-  services.docs.set('jobs/job-fixture', { nomeEvento: 'Lavoro di prova', galleryIds: ['legacy-gallery'] });
+  services.docs.set('jobs/job-fixture', { nomeEvento: 'Lavoro di prova', galleryIds: ['legacy-gallery'], costi: [] });
   services.docs.set('galleries/legacy-gallery', { name: 'Galleria storica', jobId: 'job-fixture' });
   const base = { currentVersion: 1, versions: [{ version: 1, status: 'published', pageCount: 0 }], token: 'isolated-book-token', createdAt: Timestamp.now(), updatedAt: Timestamp.now() };
   services.docs.set('photobooks/manual-book', { ...base, name: 'Album manuale', jobId: 'job-fixture', locked: true, labShipmentId: 'manual-shipment' });
+  services.docs.set('photobooks/normal-book', { ...base, name: 'Album collegato', jobId: 'job-fixture', labShipmentId: 'normal-shipment' });
   services.docs.set('photobooks/legacy-book', { ...base, name: 'Album da galleria', galleryId: 'legacy-gallery' });
   services.docs.set('photobooks/standalone-book', { ...base, name: 'Album da associare' });
   services.docs.set('photobooks/delivered-book', { ...base, name: 'Album consegnato', archived: true, locked: true, jobId: 'job-fixture' });
   services.docs.set('labShipments/manual-shipment', {
     sourceType: 'photobook', photobookId: 'manual-book', jobId: 'job-fixture', status: 'inviato', files: [],
+    labId: 'lab-fixture', labNome: 'Laboratorio isolato',
     manualDispatch: { source: 'studio_confirmation', filesManagedManually: true, emailSentManually: true, actualSentAt: null },
+  });
+  services.docs.set('labShipments/normal-shipment', {
+    sourceType: 'photobook', photobookId: 'normal-book', jobId: 'job-fixture', status: 'da_inviare',
+    labId: 'lab-fixture', labNome: 'Laboratorio isolato', files: [],
   });
   services.docs.set('labShipments/direct-shipment', {
     sourceType: 'job', jobId: 'job-fixture', descrizione: 'File da inviare direttamente',
@@ -2352,6 +2358,30 @@ it('lavoro e lista condividono album e invii, mantenendo semplice l’invio dire
   await browserExpect(page.getByTestId('shipment-manual-shipment')).toHaveCount(0);
   await browserExpect(page.getByTestId('button-new-shipment')).toHaveText('Nuovo invio diretto');
   expect(services.docs.get('photobooks/legacy-book').jobId).toBeUndefined();
+  // Linked shipments appear once and retain accounting/status controls in both modes.
+  for (const [bookId, shipmentId, amount] of [
+    ['manual-book', 'manual-shipment', '45,50'],
+    ['normal-book', 'normal-shipment', '80'],
+  ]) {
+    const card = page.getByTestId(`card-photobook-${bookId}`);
+    const panel = card.getByTestId('photobook-shipment-details');
+    await ensureShipmentDetailsOpen(panel);
+    await browserExpect(page.getByTestId(`shipment-${shipmentId}`)).toHaveCount(0);
+    await card.getByLabel('Stato spedizione', { exact: true }).selectOption('in_stampa');
+    await browserExpect(card).toContainText('Stato spedizione aggiornato.');
+    expect(services.docs.get(`labShipments/${shipmentId}`).status).toBe('in_stampa');
+    await card.getByLabel('Stato spedizione', { exact: true }).selectOption('ricevuto');
+    await browserExpect(card.getByLabel('Stato spedizione', { exact: true })).toHaveValue('ricevuto');
+    await card.getByLabel('Costo fornitore (€)', { exact: true }).fill(amount);
+    await card.getByRole('button', { name: 'Salva costo laboratorio' }).click();
+    await browserExpect(card).toContainText('Costo laboratorio salvato sul lavoro.');
+    expect(services.docs.get(`labShipments/${shipmentId}`).costoImporto).toBe(Number(amount.replace(',', '.')));
+  }
+  expect(services.docs.get('jobs/job-fixture').costi).toHaveLength(2);
+  expect(services.docs.get('labShipments/manual-shipment').sentAt).toBeUndefined();
+  expect(services.docs.get('labShipments/manual-shipment').expiresAt).toBeUndefined();
+  expect(services.driveUpdateAttempts).toHaveLength(0);
+  expect(services.emails).toHaveLength(0);
 
   await page.getByTestId('button-associate-photobook').click();
   await page.getByLabel('Fotolibro da associare').selectOption('standalone-book');

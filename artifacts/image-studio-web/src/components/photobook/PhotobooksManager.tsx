@@ -101,6 +101,7 @@ import {
 import PhotobookTutorial from '@/components/photobook/PhotobookTutorial';
 import { MockupStatusLine } from '@/components/photobook/MockupAdminFlow';
 import PhotobookMockupControls from '@/components/photobook/PhotobookMockupControls';
+import PhotobookShipmentOperations from '@/components/photobook/PhotobookShipmentOperations';
 import { booksForJob, refreshPhotobookOperations } from '@/lib/photobook-operations';
 import { shipmentHasManualDispatch, shipmentDispatchLabel } from '@/lib/lab-shipment-feedback';
 import './PhotobooksManager.css';
@@ -1471,6 +1472,7 @@ function PhotobookShipmentInfo({
       <div className="p-3 space-y-2 text-sm">
         <Badge variant="secondary">{LAB_SHIPMENT_STATUS_LABELS[shipment.status] || shipment.status}</Badge>
         <LabSendFeedback shipment={shipment} pending={false} />
+        <PhotobookShipmentOperations shipment={shipment} />
         <p>I file sono stati gestiti esternamente dallo studio. Lo storico dei trasferimenti della piattaforma non descrive necessariamente la cartella attuale.</p>
         {shipment.labNote && <p className="whitespace-pre-wrap">{shipment.labNote}</p>}
         {shipment.shareableLink && <a className="underline" href={shipment.shareableLink} target="_blank" rel="noopener noreferrer">Apri cartella Drive</a>}
@@ -1796,6 +1798,7 @@ function PhotobookShipmentInfo({
         )}
       </div>
       <LabSendFeedback shipment={shipment} pending={sendMutation.isPending} error={sendMutation.error} />
+      <PhotobookShipmentOperations shipment={shipment} />
       {transfer?.instructionsError && <p role="alert" className="text-xs text-destructive">{transfer.instructionsError} Riprendi la preparazione: le pagine già verificate non saranno ricopiate.</p>}
       {shipment.drivePageVerification?.status === 'failed' && (
         <p role="alert" className="text-xs text-destructive">{shipment.drivePageVerification.error} L’email al laboratorio resta bloccata.</p>

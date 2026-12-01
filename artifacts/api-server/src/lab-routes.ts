@@ -1032,7 +1032,10 @@ router.patch('/lab-shipments/:id', authenticateFirebase, requireAdmin, async (re
       if (!allowed) return res.status(409).json({ error: 'Mockup in trasferimento o laboratorio diverso dalla conferma allegata. Verifica la spedizione prima di modificarla.' });
     } else await shipmentRef.update(updateData);
 
-    if (existingShipment.sourceType === 'photobook') {
+    if (existingShipment.sourceType === 'photobook'
+      && (descrizione !== undefined || labNote !== undefined || labId !== undefined || expiryDays !== undefined)) {
+      // Status progression is metadata only, including manually delivered books.
+      // Never rewrite the externally managed Drive folder just to mark printing/receipt.
       await refreshLabShipmentInstructions(shipmentRef);
     } else if (
       existingShipment.sourceType === 'walk_in' &&
