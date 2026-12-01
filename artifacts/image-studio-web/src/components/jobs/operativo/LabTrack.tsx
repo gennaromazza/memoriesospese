@@ -24,7 +24,7 @@ import { useToast } from "@/hooks/use-toast";
 import LabShipmentItem from "./LabShipmentItem";
 import { getJobShipments, createShipment } from "@/lib/labShipments";
 import { getAllLabs } from "@/lib/labs";
-import { defaultExpandedShipmentId, shipmentPresentation } from "@/lib/lab-shipment-feedback";
+import { defaultExpandedShipmentId, shipmentPresentation, shipmentDispatchCounts } from "@/lib/lab-shipment-feedback";
 import {
   LAB_SHIPMENT_DEFAULT_EXPIRY_DAYS,
   type LabShipment,
@@ -104,7 +104,7 @@ export default function LabTrack({ jobId }: LabTrackProps) {
         : selectedShipmentId === null
           ? null
           : defaultShipmentId;
-  const sentCount = shipments.filter(shipment => !!shipment.sentAt).length;
+  const dispatchCounts = shipmentDispatchCounts(shipments);
 
   return (
     <div className="space-y-3">
@@ -127,9 +127,15 @@ export default function LabTrack({ jobId }: LabTrackProps) {
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" data-testid="shipment-summary" aria-live="polite">
           <span className="font-medium text-foreground">{shipments.length} spedizioni</span>
           <span aria-hidden="true">·</span>
-          <span>{sentCount} con email inviata</span>
+          <span>{dispatchCounts.email} con email inviata dalla piattaforma</span>
+          {dispatchCounts.manual > 0 && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{dispatchCounts.manual} con invio manuale registrato</span>
+            </>
+          )}
           <span aria-hidden="true">·</span>
-          <span>{shipments.length - sentCount} da inviare</span>
+          <span>{dispatchCounts.pending} da inviare</span>
         </div>
       )}
 

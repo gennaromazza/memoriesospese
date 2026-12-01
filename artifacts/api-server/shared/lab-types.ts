@@ -227,6 +227,16 @@ export interface LabShipment {
   // Stato e tempistiche
   status: LabShipmentStatus;
   sentAt?: Timestamp;        // quando il link è stato inviato al lab
+  /** Conferma dello studio di un invio esterno; non implica una data o scadenza automatica. */
+  manualDispatch?: {
+    source: 'studio_confirmation';
+    recordedAt?: Timestamp;
+    actualSentAt?: Timestamp | null;
+    filesManagedManually: boolean;
+    emailSentManually: boolean;
+    driveInventoryReconciliation?: string;
+    note?: string;
+  };
   expiryDays: number;        // giorni prima dell'auto-eliminazione (default 20)
   expiresAt?: Timestamp;     // calcolato al momento dell'invio (sentAt + expiryDays)
   deletedFromDrive?: boolean; // true dopo l'auto-eliminazione dei file

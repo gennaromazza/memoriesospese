@@ -15,6 +15,12 @@ Il blocco delle modifiche di un fotolibro non equivale all’invio al laboratori
 
 **How to apply:** Mantenere separati gli stati di blocco, trasferimento file ed email. Non richiedere associazioni fittizie a lavori o gallerie per completare il percorso autonomo.
 
+Una conferma esplicita di invio esterno dello studio vale come invio manuale, non come email spedita dalla piattaforma. Non inventare la data effettiva né una scadenza Drive quando non sono note.
+
+**Why:** Lo studio può sostituire manualmente i file e contattare il laboratorio fuori dalla piattaforma; il vecchio inventario non giustifica un nuovo invio e una scadenza automatica rischia di eliminare materiali ancora necessari.
+
+**How to apply:** Distinguere conferma manuale e invio automatico nelle etichette e nei conteggi; non proporre reinvii basati sull'inventario precedente. Il solo cambio di stato non dimostra l'invio di un'email.
+
 L’archivio dei fotolibri consegnati è distinto dalla coda di stampa: archiviare li rimuove dalla vista operativa senza eliminare contenuti o cambiare le spedizioni. Ripristinare non riapre automaticamente le modifiche.
 
 **Why:** Lo studio vuole nascondere i lavori consegnati, non confondere consegna, blocco delle modifiche e invio al laboratorio.

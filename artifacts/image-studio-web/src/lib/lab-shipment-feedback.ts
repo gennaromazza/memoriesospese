@@ -1,7 +1,28 @@
 import type { LabShipment } from "@shared/lab-types";
 import { tsToDate } from "./labShipments";
 
+export function shipmentHasManualDispatch(shipment: LabShipment): boolean {
+  return shipment.manualDispatch?.source === "studio_confirmation"
+    && shipment.manualDispatch.emailSentManually === true;
+}
+
+export function shipmentDispatchLabel(shipment: LabShipment): string {
+  if (shipmentHasManualDispatch(shipment)) return "Invio manuale registrato";
+  const sentAt = tsToDate(shipment.sentAt);
+  return sentAt
+    ? `Email ${sentAt.toLocaleDateString("it-IT", { day: "2-digit", month: "short", timeZone: "Europe/Rome" })}`
+    : "Da inviare";
+}
+
+export function shipmentDispatchCounts(shipments: LabShipment[]) {
+  const manual = shipments.filter(shipmentHasManualDispatch).length;
+  const email = shipments.filter(shipment => !shipmentHasManualDispatch(shipment) && !!shipment.sentAt).length;
+  return { manual, email, pending: shipments.length - manual - email };
+}
+
 export function shipmentHasNewFiles(shipment: LabShipment) {
+  // The platform's old file inventory is not authoritative after a manual replacement.
+  if (shipmentHasManualDispatch(shipment)) return false;
   const sentAt = tsToDate(shipment.sentAt)?.getTime();
   return sentAt != null && (shipment.files || []).some(file =>
     (tsToDate(file.uploadedAt)?.getTime() ?? 0) > sentAt,

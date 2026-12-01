@@ -51,7 +51,7 @@ import {
   type LabShipment,
   type LabShipmentStatus,
 } from "@shared/lab-types";
-import { shipmentAccentHue } from "@/lib/lab-shipment-feedback";
+import { shipmentAccentHue, shipmentHasManualDispatch, shipmentDispatchLabel } from "@/lib/lab-shipment-feedback";
 
 interface LabShipmentItemProps {
   shipment: LabShipment;
@@ -109,6 +109,7 @@ export default function LabShipmentItem({
   const files = Array.isArray(shipment.files) ? shipment.files : [];
   const hasFiles = files.length > 0;
   const isSent = !!shipment.sentAt;
+  const isManualDispatch = shipmentHasManualDispatch(shipment);
   const isExpired = shipment.status === "scaduto";
   const transferBlocked = shipment.mockupDispatching || shipment.pageTransfer?.status === "running"
     || ["uploading", "needs_review"].includes(shipment.mockupTransfer?.status || "");
@@ -116,10 +117,6 @@ export default function LabShipmentItem({
   const accentHue = shipmentAccentHue(sequence ?? 1);
   const accentColor = `hsl(${accentHue} 62% 46%)`;
   const accentTint = `hsl(${accentHue} 76% 97%)`;
-  const sentSummary = tsToDate(shipment.sentAt)?.toLocaleDateString("it-IT", {
-    day: "2-digit",
-    month: "short",
-  });
 
   // Opzioni laboratorio (includi quello già selezionato anche se non più attivo)
   const labOptions = [...labs];
@@ -278,7 +275,7 @@ export default function LabShipmentItem({
               </span>
               <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                 <Clock className="h-3.5 w-3.5" />
-                {sentSummary ? `Email ${sentSummary}` : "Da inviare"}
+                {shipmentDispatchLabel(shipment)}
               </span>
               <ChevronDown
                 className={`h-4 w-4 text-muted-foreground transition-transform ${expanded ? "rotate-180" : ""}`}
@@ -472,7 +469,7 @@ export default function LabShipmentItem({
           </div>
         )}
 
-        {isSent && !isExpired && (
+        {isSent && !isManualDispatch && !isExpired && (
           <div className="flex items-center gap-2 text-sm text-gray-600">
             <Clock className="h-4 w-4 shrink-0" />
             <span>
@@ -494,7 +491,7 @@ export default function LabShipmentItem({
         {/* Azioni: invio + costo */}
         <LabSendFeedback shipment={shipment} pending={sendMut.isPending} error={sendMut.error} />
         <div className="flex flex-col sm:flex-row sm:items-end gap-3 pt-2 border-t border-gray-100">
-          {!isExpired && (
+          {!isExpired && !isManualDispatch && (
             <Button
               onClick={() => sendMut.mutate()}
               disabled={!hasFiles || !selectedLabId || sendMut.isPending || uploading || labMut.isPending
