@@ -1326,45 +1326,58 @@ router.post("/send-quote", async (req: Request, res: Response) => {
 
     const quote = { id: quoteDoc.id, ...quoteDoc.data() } as Quote;
 
-    // Raccoglie TUTTE le email dei clienti
-    const recipientEmails: string[] = [];
-
-    // Aggiungi email da clientiInfo (tutti i clienti)
-    if (quote.clientiInfo && quote.clientiInfo.length > 0) {
-      quote.clientiInfo.forEach((cliente) => {
-        if (cliente.email && !recipientEmails.includes(cliente.email)) {
-          recipientEmails.push(cliente.email);
-        }
-      });
+    const isRealEmail = (value: unknown): value is string => {
+      if (typeof value !== "string") return false;
+      const email = normalizeEmail(value);
+      return /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(email)
+        && !email.includes("nomail@")
+        && !email.endsWith("@noemail.local")
+        && !email.endsWith("@placeholder.com");
+    };
+    const clientIds = new Set<string>();
+    if (typeof quote.clienteId === "string" && quote.clienteId.trim()) {
+      clientIds.add(quote.clienteId.trim());
+    }
+    for (const client of quote.clientiInfo || []) {
+      if (typeof client.id === "string" && client.id.trim()) clientIds.add(client.id.trim());
     }
 
-    // Fallback: aggiungi email da clienteId se non ci sono altre email
-    if (recipientEmails.length === 0 && quote.clienteId) {
-      const clienteDoc = await db
-        .collection("clienti")
-        .doc(quote.clienteId)
-        .get();
-      if (clienteDoc.exists) {
-        const clienteData = clienteDoc.data();
-        if (clienteData?.email) {
-          recipientEmails.push(clienteData.email);
+    // Some legacy quotes have incomplete snapshots. The linked Job is another
+    // saved source of the current client references, not a source of addresses.
+    if (quote.jobId) {
+      const jobDoc = await db.collection("jobs").doc(quote.jobId).get();
+      const jobClientIds = jobDoc.exists ? jobDoc.data()?.clientiIds : [];
+      if (Array.isArray(jobClientIds)) {
+        for (const clientId of jobClientIds) {
+          if (typeof clientId === "string" && clientId.trim()) clientIds.add(clientId.trim());
         }
       }
     }
 
-    // Fallback finale: usa quote.sentTo se presente (split se contiene virgole)
-    if (recipientEmails.length === 0 && quote.sentTo) {
-      const sentToEmails = quote.sentTo
-        .split(",")
-        .map((e) => e.trim())
-        .filter((e) => e.length > 0);
-      recipientEmails.push(...sentToEmails);
-    }
+    const currentClients = await Promise.all(
+      [...clientIds].map((clientId) => db.collection("clienti").doc(clientId).get()),
+    );
+    const recoverableClients = currentClients.filter((clientDoc) => clientDoc.exists);
+    const candidateEmails = recoverableClients.length > 0
+      // Current shared customer records always win; never mix old snapshots
+      // into a current record, even when that record has no usable address.
+      ? recoverableClients.map((clientDoc) => clientDoc.data()?.email)
+      // Legacy quotes without a retrievable customer record may still use
+      // real addresses from their old snapshot or previously recorded send.
+      : [
+          ...(quote.clientiInfo || []).map((client) => client.email),
+          ...(quote.sentTo ? quote.sentTo.split(",") : []),
+        ];
+    const recipientEmails = [...new Set(
+      candidateEmails
+        .filter(isRealEmail)
+        .map((email) => normalizeEmail(email)),
+    )];
 
     if (recipientEmails.length === 0) {
       return res.status(400).json({
         error: "Email destinatario mancante",
-        message: "Impossibile determinare l'email del cliente",
+        message: "Nessun indirizzo email valido associato ai clienti. Aggiorna l’anagrafica prima di inviare il preventivo.",
       });
     }
 

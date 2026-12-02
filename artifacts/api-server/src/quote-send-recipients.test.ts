@@ -1,0 +1,160 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import express from "express";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+
+const h = vi.hoisted(() => ({
+  docs: {} as Record<string, Record<string, any>>,
+  sendGmailEmail: vi.fn(async (..._args: any[]) => ({ success: true })),
+}));
+
+vi.mock("./firebase-admin.js", () => ({
+  db: {
+    collection: (name: string) => ({
+      doc: (id: string) => ({
+        get: async () => ({
+          id,
+          exists: !!h.docs[name]?.[id],
+          data: () => h.docs[name]?.[id],
+        }),
+        update: async (patch: Record<string, unknown>) => {
+          if (!h.docs[name]?.[id]) throw new Error(`Document missing: ${name}/${id}`);
+          Object.assign(h.docs[name][id], patch);
+        },
+      }),
+    }),
+  },
+  FieldValue: {},
+}));
+
+vi.mock("firebase-admin/auth", () => ({ getAuth: vi.fn() }));
+vi.mock("./admin-security/admin-guard.js", () => ({ adminPasskeyGate: vi.fn(async () => null) }));
+vi.mock("./job-aggregates.js", () => ({ recomputeJobQuoteStatus: vi.fn(async () => {}) }));
+vi.mock("./email-routes.js", () => ({
+  sendGmailEmail: h.sendGmailEmail,
+  authenticateFirebase: (_req: any, _res: any, next: () => void) => next(),
+  getStudioContactInfo: async () => ({ name: "Studio Test", email: "studio@example.test", phone: "" }),
+  createQuoteSignedEmailHTML: () => "",
+  createPaymentReminderEmailHTML: () => "",
+  createQuoteSentEmailHTML: () => "<p>Preventivo</p>",
+  createAdminQuoteSignedNotificationHTML: () => "",
+}));
+
+import quoteRoutes from "./quote-routes.js";
+
+let server: Server;
+let baseUrl = "";
+
+beforeAll(async () => {
+  const app = express();
+  app.use(express.json());
+  app.use("/api/quotes", quoteRoutes);
+  await new Promise<void>((resolve) => {
+    server = app.listen(0, () => resolve());
+  });
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterAll(() => server?.close());
+
+beforeEach(() => {
+  h.docs = { quotes: {}, clienti: {}, jobs: {} };
+  h.sendGmailEmail.mockClear();
+});
+
+async function sendQuote(quote: Record<string, any>) {
+  h.docs.quotes.quote1 = quote;
+  const response = await fetch(`${baseUrl}/api/quotes/send-quote`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ quoteId: "quote1" }),
+  });
+  return { status: response.status, body: await response.json() as any };
+}
+
+function quote(overrides: Record<string, any> = {}) {
+  return {
+    jobId: "job1",
+    clienteId: "client1",
+    type: "fisso",
+    status: "bozza",
+    publicToken: "public-token",
+    totalAfterDiscount: 500,
+    clientiInfo: [{
+      id: "client1",
+      nome: "Mario",
+      cognome: "Rossi",
+      email: "nomail@placeholder.invalid",
+    }],
+    ...overrides,
+  };
+}
+
+describe("POST /api/quotes/send-quote — recipient resolution", () => {
+  it("uses the current email after the customer record was updated", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1"] };
+    h.docs.clienti.client1 = { email: "Nuovo.Indirizzo@example.test" };
+    const { status, body } = await sendQuote(quote());
+
+    expect(status).toBe(200);
+    expect(h.sendGmailEmail).toHaveBeenCalledWith(
+      ["nuovo.indirizzo@example.test"],
+      expect.any(String),
+      expect.any(String),
+    );
+    expect(body.recipientEmails).toEqual(["nuovo.indirizzo@example.test"]);
+    expect(h.docs.quotes.quote1.sentTo).toBe("nuovo.indirizzo@example.test");
+  });
+
+  it("sends to every current client on a multi-client job, once each", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1", "client2", "client1"] };
+    h.docs.clienti.client1 = { email: "uno@example.test" };
+    h.docs.clienti.client2 = { email: "DUE@example.test" };
+    const { status, body } = await sendQuote(quote({
+      clientiInfo: [
+        { id: "client1", email: "old-one@example.test", nome: "Uno" },
+        { id: "client2", email: "old-two@example.test", nome: "Due" },
+      ],
+    }));
+
+    expect(status).toBe(200);
+    expect(h.sendGmailEmail.mock.calls[0][0]).toEqual(["uno@example.test", "due@example.test"]);
+    expect(body.recipientEmails).toEqual(["uno@example.test", "due@example.test"]);
+    expect(h.docs.quotes.quote1.sentTo).toBe("uno@example.test, due@example.test");
+  });
+
+  it("refuses invalid current emails without falling back to stale snapshots or sending", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1", "client2"] };
+    h.docs.clienti.client1 = { email: "nomail@placeholder.invalid" };
+    h.docs.clienti.client2 = { email: "not-an-email" };
+    const { status, body } = await sendQuote(quote({
+      sentTo: "previously-used@example.test",
+      clientiInfo: [
+        { id: "client1", email: "nomail@placeholder.invalid" },
+        { id: "client2", email: "old-valid-but-stale@example.test" },
+      ],
+    }));
+
+    expect(status).toBe(400);
+    expect(body.message).toMatch(/Nessun indirizzo email valido/);
+    expect(h.sendGmailEmail).not.toHaveBeenCalled();
+    expect(h.docs.quotes.quote1.sentTo).toBe("previously-used@example.test");
+  });
+
+  it("keeps a validated snapshot fallback for legacy quotes with no client record", async () => {
+    const { status, body } = await sendQuote(quote({
+      clienteId: undefined,
+      jobId: undefined,
+      clientiInfo: [
+        { id: "", email: "legacy@example.test", nome: "Cliente" },
+        { id: "", email: "nomail@placeholder.invalid", nome: "No email" },
+      ],
+      sentTo: "second@example.test, legacy@example.test",
+    }));
+
+    expect(status).toBe(200);
+    expect(h.sendGmailEmail.mock.calls[0][0]).toEqual(["legacy@example.test", "second@example.test"]);
+    expect(body.recipientEmails).toEqual(["legacy@example.test", "second@example.test"]);
+    expect(h.docs.quotes.quote1.sentTo).toBe("legacy@example.test, second@example.test");
+  });
+});
