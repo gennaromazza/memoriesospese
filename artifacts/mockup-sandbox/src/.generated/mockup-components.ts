@@ -3,10 +3,10 @@ type ModuleMap = Record<string, () => Promise<Record<string, unknown>>>;
 export const modules: ModuleMap = {
   "./components/mockups/admin-mobile-navigation/Compact.tsx": () => import("../components/mockups/admin-mobile-navigation/Compact.tsx"),
   "./components/mockups/admin-mobile-navigation/Current.tsx": () => import("../components/mockups/admin-mobile-navigation/Current.tsx"),
-  "./components/mockups/aversa-image-vision/Current.tsx": () => import("../components/mockups/aversa-image-vision/Current.tsx"),
-  "./components/mockups/aversa-image-vision/Proposal.tsx": () => import("../components/mockups/aversa-image-vision/Proposal.tsx"),
   "./components/mockups/bulk-email/Current.tsx": () => import("../components/mockups/bulk-email/Current.tsx"),
   "./components/mockups/bulk-email/Redesign.tsx": () => import("../components/mockups/bulk-email/Redesign.tsx"),
+  "./components/mockups/aversa-image-vision/Current.tsx": () => import("../components/mockups/aversa-image-vision/Current.tsx"),
+  "./components/mockups/aversa-image-vision/Proposal.tsx": () => import("../components/mockups/aversa-image-vision/Proposal.tsx"),
   "./components/mockups/gift-card-packaging/BoxPackage.tsx": () => import("../components/mockups/gift-card-packaging/BoxPackage.tsx"),
   "./components/mockups/gift-card-packaging/Current.tsx": () => import("../components/mockups/gift-card-packaging/Current.tsx"),
   "./components/mockups/gift-card-packaging/EnvelopeLetter.tsx": () => import("../components/mockups/gift-card-packaging/EnvelopeLetter.tsx"),
@@ -19,8 +19,8 @@ export const modules: ModuleMap = {
   "./components/mockups/image-vision-style/Current.tsx": () => import("../components/mockups/image-vision-style/Current.tsx"),
   "./components/mockups/jobs-manager-list/Current.tsx": () => import("../components/mockups/jobs-manager-list/Current.tsx"),
   "./components/mockups/jobs-manager-list/Proposal.tsx": () => import("../components/mockups/jobs-manager-list/Proposal.tsx"),
-  "./components/mockups/shop-navigation/Current.tsx": () => import("../components/mockups/shop-navigation/Current.tsx"),
-  "./components/mockups/shop-navigation/Proposal.tsx": () => import("../components/mockups/shop-navigation/Proposal.tsx"),
   "./components/mockups/photobooks-dashboard/Current.tsx": () => import("../components/mockups/photobooks-dashboard/Current.tsx"),
-  "./components/mockups/photobooks-dashboard/Proposal.tsx": () => import("../components/mockups/photobooks-dashboard/Proposal.tsx")
+  "./components/mockups/photobooks-dashboard/Proposal.tsx": () => import("../components/mockups/photobooks-dashboard/Proposal.tsx"),
+  "./components/mockups/shop-navigation/Current.tsx": () => import("../components/mockups/shop-navigation/Current.tsx"),
+  "./components/mockups/shop-navigation/Proposal.tsx": () => import("../components/mockups/shop-navigation/Proposal.tsx")
 };
