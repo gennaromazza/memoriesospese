@@ -38,6 +38,7 @@ export async function listPhotobookPage(cursor?: string | null): Promise<{
   photobooks: Photobook[];
   nextCursor: string | null;
   hasMore: boolean;
+  totalCount?: number;
 }> {
   const params = new URLSearchParams({ limit: '50' });
   if (cursor) params.set('cursor', cursor);

@@ -32,7 +32,13 @@ describe('read-only operational links', () => {
 });
 
 function measuredDb(seed: Record<string, Record<string, any>>) {
-  const reads = { documents: 0, queries: [] as Array<{ collection: string; count: number }> };
+  const reads = { documents: 0, aggregations: 0, queries: [] as Array<{ collection: string; count: number }> };
+  const matchesFilters = (name: string, filters: Array<[string, string, unknown]>) =>
+    Object.entries(seed[name] || {}).filter(([id, value]) => filters.every(([field, operator, expected]) =>
+      operator === '==' ? value[field] === expected
+        : operator === 'in' && Array.isArray(expected) ? expected.includes(value[field])
+          : false,
+    )).map(([id, value]) => ({ id, value }));
   const readDocument = (collection: string, id: string) => {
     reads.documents += 1;
     const value = seed[collection]?.[id];
@@ -47,17 +53,18 @@ function measuredDb(seed: Record<string, Record<string, any>>) {
     doc: (id: string) => ({ get: async () => readDocument(name, id) }),
     where: (field: string, operator: string, value: unknown) =>
       collectionRef(name, { ...state, filters: [...state.filters, [field, operator, value]] }),
+    count: () => ({
+      get: async () => {
+        reads.aggregations += 1;
+        return { data: () => ({ count: matchesFilters(name, state.filters).length }) };
+      },
+    }),
     orderBy: () => collectionRef(name, { ...state, orderBy: true }),
     limit: (value: number) => collectionRef(name, { ...state, pageSize: value }),
     startAfter: (value: string) => collectionRef(name, { ...state, after: value }),
     get: async () => {
-      let docs = Object.entries(seed[name] || {})
-        .filter(([id, value]) => state.filters.every(([field, operator, expected]) =>
-          operator === '==' ? value[field] === expected
-            : operator === 'in' && Array.isArray(expected) ? expected.includes(value[field])
-              : false,
-        ))
-        .map(([id, value]) => ({ id, data: () => structuredClone(value) }));
+      let docs = matchesFilters(name, state.filters)
+        .map(({ id, value }) => ({ id, data: () => structuredClone(value) }));
       if (state.orderBy) docs.sort((a, b) => a.id.localeCompare(b.id));
       if (state.after) docs = docs.filter(doc => doc.id > state.after!);
       if (state.pageSize) docs = docs.slice(0, state.pageSize);
@@ -137,12 +144,15 @@ describe('readPhotobookOperations targeted reads', () => {
     const first = await readPhotobookOperations(db, { pageSize: 25 });
     expect(first.photobooks).toHaveLength(25);
     expect(first.hasMore).toBe(true);
+    expect(first.totalCount).toBe(180);
+    expect(reads.aggregations).toBe(1);
     expect(reads.documents).toBe(26); // 25 records plus the look-ahead row.
 
     const ids = [...first.photobooks.map(book => book.id)];
     let cursor = first.nextCursor;
     while (cursor) {
       const page = await readPhotobookOperations(db, { pageSize: 25, cursor });
+      expect(page.totalCount).toBeUndefined();
       ids.push(...page.photobooks.map(book => book.id));
       cursor = page.nextCursor;
     }

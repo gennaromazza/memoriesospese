@@ -84,14 +84,15 @@ export function readPhotobookOperations(
 export function readPhotobookOperations(
   db: any,
   options?: { cursor?: string | null; pageSize?: number; jobId?: undefined },
-): Promise<{ photobooks: any[]; nextCursor: string | null; hasMore: boolean }>;
+): Promise<{ photobooks: any[]; nextCursor: string | null; hasMore: boolean; totalCount?: number }>;
 export async function readPhotobookOperations(
   db: any,
   options: { jobId?: string; cursor?: string | null; pageSize?: number } = {},
-): Promise<any[] | { photobooks: any[]; nextCursor: string | null; hasMore: boolean }> {
+): Promise<any[] | { photobooks: any[]; nextCursor: string | null; hasMore: boolean; totalCount?: number }> {
   let entries: any[];
   let nextCursor: string | null = null;
   let hasMore = false;
+  let totalCount: number | undefined;
 
   if (options.jobId) {
     const [directBooks, linkedGalleries, jobShipments] = await Promise.all([
@@ -126,7 +127,11 @@ export async function readPhotobookOperations(
       .orderBy(FieldPath.documentId())
       .limit(pageSize + 1);
     if (options.cursor) query = query.startAfter(options.cursor);
-    const snapshot = await query.get();
+    const [snapshot, countSnapshot] = await Promise.all([
+      query.get(),
+      options.cursor ? Promise.resolve(null) : db.collection('photobooks').count().get(),
+    ]);
+    if (countSnapshot) totalCount = countSnapshot.data().count;
     hasMore = snapshot.docs.length > pageSize;
     const page = snapshot.docs.slice(0, pageSize);
     nextCursor = hasMore ? page.at(-1)?.id || null : null;
@@ -160,5 +165,5 @@ export async function readPhotobookOperations(
     ),
   }));
 
-  return options.jobId ? resolved : { photobooks: resolved, nextCursor, hasMore };
+  return options.jobId ? resolved : { photobooks: resolved, nextCursor, hasMore, totalCount };
 }

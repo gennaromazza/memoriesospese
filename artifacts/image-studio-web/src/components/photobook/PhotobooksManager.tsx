@@ -207,6 +207,7 @@ export default function PhotobooksManager({
   });
   const allBooks = (generalBooksQuery.data?.pages.flatMap(page => page.photobooks) || [])
     .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  const totalPhotobookCount = generalBooksQuery.data?.pages[0]?.totalCount;
   const isLoading = jobId ? jobBooksQuery.isLoading : generalBooksQuery.isLoading;
   const booksError = jobId ? jobBooksQuery.isError : generalBooksQuery.isError;
   const reloadBooks = jobId ? jobBooksQuery.refetch : generalBooksQuery.refetch;
@@ -722,7 +723,7 @@ export default function PhotobooksManager({
     <div className={`photobooks-dashboard${jobId ? ' pb-job-embedded' : ''}`} aria-busy={isLoading} data-testid={jobId ? 'job-photobooks' : 'photobooks-manager'}>
       <header className="pb-page-heading">
         <div>
-          <p className="pb-eyebrow">GESTIONE · {activeBooks.length} {activeBooks.length === 1 ? 'ALBUM ATTIVO' : 'ALBUM ATTIVI'}</p>
+          <p className="pb-eyebrow">GESTIONE · {activeBooks.length} {activeBooks.length === 1 ? 'ALBUM ATTIVO CARICATO' : 'ALBUM ATTIVI CARICATI'}</p>
           <h1>{jobId ? 'Fotolibri del lavoro' : 'Fotolibri'}</h1>
           <p>Pagine, revisioni e stampa. Il mockup è facoltativo: puoi inviare anche solo l’impaginato.</p>
         </div>
@@ -740,7 +741,7 @@ export default function PhotobooksManager({
       <section className="pb-overview" aria-label="Riepilogo fotolibri">
         <div className="pb-overview-intro">
           <span className="pb-overview-icon"><BookImage className="h-5 w-5" /></span>
-          <div><strong>Riepilogo della lavorazione</strong><p>Album attivi, richieste in attesa e approvazioni.</p></div>
+          <div><strong>Riepilogo della lavorazione</strong><p>Conteggi di stato riferiti agli album caricati.</p></div>
         </div>
         <div className="pb-overview-stat"><span>ALBUM ATTIVI</span><strong>{activeBooks.length.toString().padStart(2, '0')}</strong></div>
         <div className="pb-overview-stat"><span>RICHIESTE APERTE</span><strong className={totalPending ? 'is-warm' : ''}>{totalPending.toString().padStart(2, '0')}</strong></div>
@@ -800,6 +801,12 @@ export default function PhotobooksManager({
           </div>
         </div>
       </div>
+
+      {!jobId && totalPhotobookCount !== undefined && (
+        <p className="text-center text-xs text-muted-foreground" data-testid="photobook-result-count" aria-live="polite">
+          Risultati caricati: {allBooks.length} · Fotolibri totali: {totalPhotobookCount}
+        </p>
+      )}
 
       {isLoading ? (
         <div className="flex justify-center py-12" role="status" aria-label="Caricamento fotolibri">
