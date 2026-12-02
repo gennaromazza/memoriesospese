@@ -58,7 +58,7 @@ beforeAll(async () => {
 afterAll(() => server?.close());
 
 beforeEach(() => {
-  h.docs = { quotes: {}, clienti: {}, jobs: {} };
+  h.docs = { quotes: {}, clienti: {}, jobs: {}, paymentSchedules: {} };
   h.sendGmailEmail.mockClear();
 });
 
@@ -78,6 +78,25 @@ async function sendSignedNotification(quote: Record<string, any>) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ quoteId: "quote1" }),
+  });
+  return { status: response.status, body: await response.json() as any };
+}
+
+async function sendPaymentReminder(quoteData: Record<string, any>, overrides: Record<string, any> = {}) {
+  h.docs.quotes.quote1 = quoteData;
+  h.docs.paymentSchedules.schedule1 = {
+    quoteId: "quote1",
+    payments: [{
+      dataScadenza: { toDate: () => new Date("2027-01-15T12:00:00Z") },
+      importo: 100,
+      descrizione: "Acconto",
+    }],
+    ...overrides,
+  };
+  const response = await fetch(`${baseUrl}/api/quotes/payment-reminder`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ paymentScheduleId: "schedule1", paymentIndex: 0 }),
   });
   return { status: response.status, body: await response.json() as any };
 }
@@ -234,6 +253,81 @@ describe("POST /api/quotes/quote-signed-notification — recipient resolution", 
 
   it("uses validated historical addresses only when no client record is recoverable", async () => {
     const { status, body } = await sendSignedNotification(signedQuote({
+      clienteId: undefined,
+      jobId: undefined,
+      clientiInfo: [
+        { id: "", email: "legacy@example.test" },
+        { id: "", email: "nomail@placeholder.invalid" },
+      ],
+      sentTo: "second@example.test, legacy@example.test",
+    }));
+
+    expect(status).toBe(200);
+    expect(h.sendGmailEmail).toHaveBeenCalledWith(
+      ["legacy@example.test", "second@example.test"],
+      expect.any(String),
+      expect.any(String),
+    );
+    expect(body.recipientEmails).toEqual(["legacy@example.test", "second@example.test"]);
+  });
+});
+
+describe("POST /api/quotes/payment-reminder — recipient resolution", () => {
+  it("sends to the client's current email instead of the old quote snapshot", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1"] };
+    h.docs.clienti.client1 = { email: "Nuovo.Indirizzo@example.test" };
+
+    const { status, body } = await sendPaymentReminder(quote({
+      sentTo: "previous@example.test",
+    }));
+
+    expect(status).toBe(200);
+    expect(h.sendGmailEmail).toHaveBeenCalledWith(
+      ["nuovo.indirizzo@example.test"],
+      expect.any(String),
+      expect.any(String),
+    );
+    expect(body.recipientEmails).toEqual(["nuovo.indirizzo@example.test"]);
+  });
+
+  it("sends once to each current client on a multi-client job", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1", "client2", "client1"] };
+    h.docs.clienti.client1 = { email: "uno@example.test" };
+    h.docs.clienti.client2 = { email: "DUE@example.test" };
+
+    const { status, body } = await sendPaymentReminder(quote({
+      clientiInfo: [
+        { id: "client1", email: "old-one@example.test" },
+        { id: "client2", email: "old-two@example.test" },
+      ],
+    }));
+
+    expect(status).toBe(200);
+    expect(h.sendGmailEmail).toHaveBeenCalledOnce();
+    expect(h.sendGmailEmail.mock.calls[0][0]).toEqual(["uno@example.test", "due@example.test"]);
+    expect(body.recipientEmails).toEqual(["uno@example.test", "due@example.test"]);
+  });
+
+  it("rejects placeholder and invalid current addresses without using stale emails", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1", "client2"] };
+    h.docs.clienti.client1 = { email: "nomail@placeholder.invalid" };
+    h.docs.clienti.client2 = { email: "not-an-email" };
+
+    const { status, body } = await sendPaymentReminder(quote({
+      sentTo: "previous@example.test",
+      clientiInfo: [
+        { id: "client1", email: "nomail@placeholder.invalid" },
+        { id: "client2", email: "old-valid-but-stale@example.test" },
+      ],
+    }));
+
+    expect(status).toBe(400);
+    expect(body.error).toBe("Email destinatario mancante");
+    expect(h.sendGmailEmail).not.toHaveBeenCalled();
+  });
+
+  it("uses validated historical emails only when no customer record can be recovered", async () => {
+    const { status, body } = await sendPaymentReminder(quote({
       clienteId: undefined,
       jobId: undefined,
       clientiInfo: [

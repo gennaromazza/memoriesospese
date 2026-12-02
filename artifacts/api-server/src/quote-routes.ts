@@ -1767,26 +1767,9 @@ router.post("/payment-reminder", async (req: Request, res: Response) => {
 
     const quote = { id: quoteDoc.id, ...quoteDoc.data() } as Quote;
 
-    // Raccoglie TUTTE le email dei clienti
-    const recipientEmails: string[] = [];
-
-    // Aggiungi email da clientiInfo (tutti i clienti)
-    if (quote.clientiInfo && quote.clientiInfo.length > 0) {
-      quote.clientiInfo.forEach((cliente) => {
-        if (cliente.email && !recipientEmails.includes(cliente.email)) {
-          recipientEmails.push(cliente.email);
-        }
-      });
-    }
-
-    // Fallback: usa quote.sentTo se presente (split se contiene virgole)
-    if (recipientEmails.length === 0 && quote.sentTo) {
-      const sentToEmails = quote.sentTo
-        .split(",")
-        .map((e) => e.trim())
-        .filter((e) => e.length > 0);
-      recipientEmails.push(...sentToEmails);
-    }
+    // Usa le schede cliente correnti; gli snapshot storici valgono solo per
+    // preventivi legacy senza record cliente recuperabili.
+    const recipientEmails = await resolveQuoteRecipientEmails(quote);
 
     if (recipientEmails.length === 0) {
       return res.status(400).json({
