@@ -160,4 +160,41 @@ describe('readPhotobookOperations targeted reads', () => {
     expect(new Set(ids).size).toBe(180);
     expect(ids).toEqual(Object.keys(seed.photobooks).sort());
   });
+
+  it('keeps the document-ID cursor stable when books are inserted or deleted between pages', async () => {
+    const seed = {
+      photobooks: {
+        a: { name: 'Album A' },
+        b: { name: 'Album B' },
+        c: { name: 'Album C' },
+        d: { name: 'Album D' },
+        e: { name: 'Album E' },
+      } as Record<string, { name: string }>,
+      galleries: {},
+      labShipments: {},
+    };
+    const { db } = measuredDb(seed);
+
+    const first = await readPhotobookOperations(db, { pageSize: 2 });
+    expect(first.photobooks.map(book => book.id)).toEqual(['a', 'b']);
+    expect(first.nextCursor).toBe('b');
+
+    // New IDs before the cursor are not revisited; IDs after it can appear.
+    // Removing an already-returned row does not move the cursor; deleting an
+    // unseen row means it will not be returned.
+    delete seed.photobooks.a;
+    delete seed.photobooks.d;
+    seed.photobooks.aa = { name: 'Inserted before cursor' };
+    seed.photobooks.c0 = { name: 'Inserted after cursor' };
+
+    const second = await readPhotobookOperations(db, { pageSize: 2, cursor: first.nextCursor });
+    expect(second.photobooks.map(book => book.id)).toEqual(['c', 'c0']);
+    expect(second.photobooks.map(book => book.id)).not.toEqual(expect.arrayContaining(['a', 'b', 'd', 'aa']));
+    expect(second.nextCursor).toBe('c0');
+    expect(second.hasMore).toBe(true);
+
+    const third = await readPhotobookOperations(db, { pageSize: 2, cursor: second.nextCursor });
+    expect(third.photobooks.map(book => book.id)).toEqual(['e']);
+    expect(third.hasMore).toBe(false);
+  });
 });

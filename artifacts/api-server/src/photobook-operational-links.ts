@@ -123,6 +123,8 @@ export async function readPhotobookOperations(
       MAX_PHOTOBOOK_OPERATION_PAGE_SIZE,
       Math.max(1, Math.floor(options.pageSize || PHOTOBOOK_OPERATION_PAGE_SIZE)),
     );
+    // This is keyset pagination over document IDs, not a snapshot: inserts after
+    // the cursor may appear on later pages; inserts at/before it are not revisited.
     let query = db.collection('photobooks')
       .orderBy(FieldPath.documentId())
       .limit(pageSize + 1);
