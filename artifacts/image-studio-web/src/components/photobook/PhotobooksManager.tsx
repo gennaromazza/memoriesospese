@@ -20,6 +20,7 @@ import {
   createPhotobookLabShipment,
   listPhotobookChangeRequests,
   type Photobook,
+  type PhotobookStatusCounts,
   type PhotobookLabTransferResult,
 } from '@/lib/photobooks';
 import { GalleryService, type Gallery } from '@/lib/galleries';
@@ -208,6 +209,7 @@ export default function PhotobooksManager({
   const allBooks = (generalBooksQuery.data?.pages.flatMap(page => page.photobooks) || [])
     .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
   const totalPhotobookCount = generalBooksQuery.data?.pages[0]?.totalCount;
+  const aggregateStatusCounts = generalBooksQuery.data?.pages[0]?.statusCounts;
   const isLoading = jobId ? jobBooksQuery.isLoading : generalBooksQuery.isLoading;
   const booksError = jobId ? jobBooksQuery.isError : generalBooksQuery.isError;
   const reloadBooks = jobId ? jobBooksQuery.refetch : generalBooksQuery.refetch;
@@ -529,6 +531,12 @@ export default function PhotobooksManager({
     visibleArchivedStandaloneBooks,
     hasArchivedSearchMatches,
   } = filterPhotobookSections(books, bookSearch, bookFilter, pendingByBook);
+  const loadedStatusCounts: PhotobookStatusCounts = {
+    active: activeBooks.length,
+    printQueue: archivedBooks.length,
+    delivered: deliveredBooks.length,
+  };
+  const statusCounts = aggregateStatusCounts || loadedStatusCounts;
   const archivedSearchExpanded = hasArchivedSearchMatches && !archiveSearchDismissed;
   const isArchivedExpanded = !!jobId || showArchived || archivedSearchExpanded;
   const approvedCount = activeBooks.filter((book) => book.approval?.version === book.currentVersion).length;
@@ -741,9 +749,23 @@ export default function PhotobooksManager({
       <section className="pb-overview" aria-label="Riepilogo fotolibri">
         <div className="pb-overview-intro">
           <span className="pb-overview-icon"><BookImage className="h-5 w-5" /></span>
-          <div><strong>Riepilogo della lavorazione</strong><p>Conteggi di stato riferiti agli album caricati.</p></div>
+          <div><strong>Riepilogo della lavorazione</strong><p>Totali complessivi; album già caricati indicati sotto.</p></div>
         </div>
-        <div className="pb-overview-stat"><span>ALBUM ATTIVI</span><strong>{activeBooks.length.toString().padStart(2, '0')}</strong></div>
+        <div className="pb-overview-stat" data-testid="photobook-status-active">
+          <span>ALBUM ATTIVI</span>
+          <strong data-testid="photobook-status-count-active">{statusCounts.active.toString().padStart(2, '0')}</strong>
+          <small>Caricati: {loadedStatusCounts.active}</small>
+        </div>
+        <div className="pb-overview-stat" data-testid="photobook-status-print-queue">
+          <span>CODA DI STAMPA</span>
+          <strong data-testid="photobook-status-count-print-queue">{statusCounts.printQueue.toString().padStart(2, '0')}</strong>
+          <small>Caricati: {loadedStatusCounts.printQueue}</small>
+        </div>
+        <div className="pb-overview-stat" data-testid="photobook-status-delivered">
+          <span>CONSEGNATI</span>
+          <strong data-testid="photobook-status-count-delivered">{statusCounts.delivered.toString().padStart(2, '0')}</strong>
+          <small>Caricati: {loadedStatusCounts.delivered}</small>
+        </div>
         <div className="pb-overview-stat"><span>RICHIESTE APERTE</span><strong className={totalPending ? 'is-warm' : ''}>{totalPending.toString().padStart(2, '0')}</strong></div>
         <div className="pb-overview-stat"><span>APPROVATI</span><strong>{approvedCount.toString().padStart(2, '0')}</strong></div>
         <div className="pb-overview-stat"><span>AVVISI COLLEGAMENTO</span><strong className={associationWarningCount ? 'is-warm' : ''}>{associationWarningCount.toString().padStart(2, '0')}</strong></div>

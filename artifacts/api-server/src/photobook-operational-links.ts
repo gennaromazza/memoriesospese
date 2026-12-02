@@ -38,6 +38,30 @@ const DOCUMENT_READ_BATCH_SIZE = 250;
 export const PHOTOBOOK_OPERATION_PAGE_SIZE = 50;
 const MAX_PHOTOBOOK_OPERATION_PAGE_SIZE = 100;
 
+export interface PhotobookStatusCounts {
+  active: number;
+  printQueue: number;
+  delivered: number;
+}
+
+async function readPhotobookStatusCounts(db: any): Promise<PhotobookStatusCounts> {
+  const books = db.collection('photobooks');
+  const [total, delivered, locked, lockedDelivered] = await Promise.all([
+    books.count().get(),
+    books.where('archived', '==', true).count().get(),
+    books.where('locked', '==', true).count().get(),
+    books.where('locked', '==', true).where('archived', '==', true).count().get(),
+  ]);
+  const totalCount = total.data().count;
+  const deliveredCount = delivered.data().count;
+  const printQueueCount = locked.data().count - lockedDelivered.data().count;
+  return {
+    active: Math.max(0, totalCount - deliveredCount - printQueueCount),
+    printQueue: printQueueCount,
+    delivered: deliveredCount,
+  };
+}
+
 function uniqueStrings(values: unknown[]): string[] {
   return [...new Set(values.filter((value): value is string => typeof value === 'string' && !!value))];
 }
@@ -84,15 +108,28 @@ export function readPhotobookOperations(
 export function readPhotobookOperations(
   db: any,
   options?: { cursor?: string | null; pageSize?: number; jobId?: undefined },
-): Promise<{ photobooks: any[]; nextCursor: string | null; hasMore: boolean; totalCount?: number }>;
+): Promise<{
+  photobooks: any[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  totalCount?: number;
+  statusCounts?: PhotobookStatusCounts;
+}>;
 export async function readPhotobookOperations(
   db: any,
   options: { jobId?: string; cursor?: string | null; pageSize?: number } = {},
-): Promise<any[] | { photobooks: any[]; nextCursor: string | null; hasMore: boolean; totalCount?: number }> {
+): Promise<any[] | {
+  photobooks: any[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  totalCount?: number;
+  statusCounts?: PhotobookStatusCounts;
+}> {
   let entries: any[];
   let nextCursor: string | null = null;
   let hasMore = false;
   let totalCount: number | undefined;
+  let statusCounts: PhotobookStatusCounts | undefined;
 
   if (options.jobId) {
     const [directBooks, linkedGalleries, jobShipments] = await Promise.all([
@@ -129,11 +166,13 @@ export async function readPhotobookOperations(
       .orderBy(FieldPath.documentId())
       .limit(pageSize + 1);
     if (options.cursor) query = query.startAfter(options.cursor);
-    const [snapshot, countSnapshot] = await Promise.all([
+    const [snapshot, countSnapshot, statusCountResult] = await Promise.all([
       query.get(),
       options.cursor ? Promise.resolve(null) : db.collection('photobooks').count().get(),
+      options.cursor ? Promise.resolve(undefined) : readPhotobookStatusCounts(db),
     ]);
     if (countSnapshot) totalCount = countSnapshot.data().count;
+    statusCounts = statusCountResult;
     hasMore = snapshot.docs.length > pageSize;
     const page = snapshot.docs.slice(0, pageSize);
     nextCursor = hasMore ? page.at(-1)?.id || null : null;
@@ -167,5 +206,5 @@ export async function readPhotobookOperations(
     ),
   }));
 
-  return options.jobId ? resolved : { photobooks: resolved, nextCursor, hasMore, totalCount };
+  return options.jobId ? resolved : { photobooks: resolved, nextCursor, hasMore, totalCount, statusCounts };
 }

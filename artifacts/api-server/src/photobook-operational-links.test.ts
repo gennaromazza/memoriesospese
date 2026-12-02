@@ -145,7 +145,8 @@ describe('readPhotobookOperations targeted reads', () => {
     expect(first.photobooks).toHaveLength(25);
     expect(first.hasMore).toBe(true);
     expect(first.totalCount).toBe(180);
-    expect(reads.aggregations).toBe(1);
+    expect(first.statusCounts).toEqual({ active: 180, printQueue: 0, delivered: 0 });
+    expect(reads.aggregations).toBe(5);
     expect(reads.documents).toBe(26); // 25 records plus the look-ahead row.
 
     const ids = [...first.photobooks.map(book => book.id)];
@@ -159,6 +160,30 @@ describe('readPhotobookOperations targeted reads', () => {
     expect(ids).toHaveLength(180);
     expect(new Set(ids).size).toBe(180);
     expect(ids).toEqual(Object.keys(seed.photobooks).sort());
+  });
+
+  it('counts active, print-queue, and delivered books with aggregates, including legacy archived flags', async () => {
+    const seed = {
+      photobooks: {
+        activeLinked: { jobId: 'job', locked: false },
+        activeStandalone: { locked: false },
+        activeLegacy: {},
+        queuedLinked: { galleryId: 'gallery', locked: true },
+        queuedStandalone: { locked: true, archived: false },
+        deliveredLinked: { jobId: 'job', locked: true, archived: true },
+        deliveredStandalone: { archived: true },
+      },
+      galleries: {},
+      labShipments: {},
+    };
+    const { db, reads } = measuredDb(seed);
+
+    const result = await readPhotobookOperations(db, { pageSize: 2 });
+
+    expect(result.statusCounts).toEqual({ active: 3, printQueue: 2, delivered: 2 });
+    expect(result.photobooks).toHaveLength(2);
+    expect(reads.aggregations).toBe(5);
+    expect(reads.documents).toBe(3);
   });
 
   it('keeps the document-ID cursor stable when books are inserted or deleted between pages', async () => {

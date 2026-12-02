@@ -70,7 +70,7 @@
 
 .pb-overview {
   display: grid;
-  grid-template-columns: minmax(230px, 1.7fr) repeat(4, minmax(100px, 0.7fr));
+  grid-template-columns: minmax(210px, 1.4fr) repeat(6, minmax(84px, 0.7fr));
   gap: 0;
   overflow: hidden;
   border: 1px solid var(--pb-line);
@@ -141,6 +141,12 @@
 
 .pb-overview-stat strong.is-warm {
   color: #a6743c;
+}
+
+.pb-overview-stat small {
+  margin-top: 5px;
+  color: var(--pb-muted);
+  font-size: 10px;
 }
 
 .pb-pending-banner {
@@ -762,7 +768,11 @@ button.pb-status-chip {
   }
 
   .pb-overview {
-    grid-template-columns: minmax(200px, 1.4fr) repeat(4, minmax(85px, 0.7fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .pb-overview-intro {
+    grid-column: 1 / -1;
   }
 
   .pb-overview-intro,
@@ -789,7 +799,7 @@ button.pb-status-chip {
   }
 
   .pb-overview {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .pb-overview-intro {

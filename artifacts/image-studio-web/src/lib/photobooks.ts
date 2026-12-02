@@ -28,6 +28,12 @@ export type {
   PhotobookMarkPoint,
 };
 
+export interface PhotobookStatusCounts {
+  active: number;
+  printQueue: number;
+  delivered: number;
+}
+
 async function json<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
 }
@@ -39,6 +45,7 @@ export async function listPhotobookPage(cursor?: string | null): Promise<{
   nextCursor: string | null;
   hasMore: boolean;
   totalCount?: number;
+  statusCounts?: PhotobookStatusCounts;
 }> {
   const params = new URLSearchParams({ limit: '50' });
   if (cursor) params.set('cursor', cursor);
