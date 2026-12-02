@@ -90,6 +90,57 @@ function calculateCorrectQuoteTotal(quote: Quote): number {
 }
 
 /**
+ * Risolve i destinatari da schede cliente correnti. Gli snapshot e gli invii
+ * precedenti sono ammessi solo per preventivi legacy senza schede recuperabili.
+ */
+async function resolveQuoteRecipientEmails(quote: Quote): Promise<string[]> {
+  const isRealEmail = (value: unknown): value is string => {
+    if (typeof value !== "string") return false;
+    const email = normalizeEmail(value);
+    return /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(email)
+      && !email.includes("nomail@")
+      && !email.endsWith("@noemail.local")
+      && !email.endsWith("@placeholder.com");
+  };
+  const clientIds = new Set<string>();
+  if (typeof quote.clienteId === "string" && quote.clienteId.trim()) {
+    clientIds.add(quote.clienteId.trim());
+  }
+  for (const client of quote.clientiInfo || []) {
+    if (typeof client.id === "string" && client.id.trim()) clientIds.add(client.id.trim());
+  }
+
+  // Il job fornisce riferimenti cliente correnti, mai indirizzi email.
+  if (quote.jobId) {
+    const jobDoc = await db.collection("jobs").doc(quote.jobId).get();
+    const jobClientIds = jobDoc.exists ? jobDoc.data()?.clientiIds : [];
+    if (Array.isArray(jobClientIds)) {
+      for (const clientId of jobClientIds) {
+        if (typeof clientId === "string" && clientId.trim()) clientIds.add(clientId.trim());
+      }
+    }
+  }
+
+  const currentClients = await Promise.all(
+    [...clientIds].map((clientId) => db.collection("clienti").doc(clientId).get()),
+  );
+  const recoverableClients = currentClients.filter((clientDoc) => clientDoc.exists);
+  const candidateEmails = recoverableClients.length > 0
+    // Non mescolare recapiti storici con schede cliente attuali recuperabili.
+    ? recoverableClients.map((clientDoc) => clientDoc.data()?.email)
+    : [
+        ...(quote.clientiInfo || []).map((client) => client.email),
+        ...(quote.sentTo ? quote.sentTo.split(",") : []),
+      ];
+
+  return [...new Set(
+    candidateEmails
+      .filter(isRealEmail)
+      .map((email) => normalizeEmail(email)),
+  )];
+}
+
+/**
  * Middleware: Verifica autenticazione Firebase e permessi admin
  * Protegge endpoint admin da accesso non autorizzato
  * SICUREZZA: Verifica solo il token Firebase, NON il header x-admin-email (spoofable)
@@ -1326,53 +1377,7 @@ router.post("/send-quote", async (req: Request, res: Response) => {
 
     const quote = { id: quoteDoc.id, ...quoteDoc.data() } as Quote;
 
-    const isRealEmail = (value: unknown): value is string => {
-      if (typeof value !== "string") return false;
-      const email = normalizeEmail(value);
-      return /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(email)
-        && !email.includes("nomail@")
-        && !email.endsWith("@noemail.local")
-        && !email.endsWith("@placeholder.com");
-    };
-    const clientIds = new Set<string>();
-    if (typeof quote.clienteId === "string" && quote.clienteId.trim()) {
-      clientIds.add(quote.clienteId.trim());
-    }
-    for (const client of quote.clientiInfo || []) {
-      if (typeof client.id === "string" && client.id.trim()) clientIds.add(client.id.trim());
-    }
-
-    // Some legacy quotes have incomplete snapshots. The linked Job is another
-    // saved source of the current client references, not a source of addresses.
-    if (quote.jobId) {
-      const jobDoc = await db.collection("jobs").doc(quote.jobId).get();
-      const jobClientIds = jobDoc.exists ? jobDoc.data()?.clientiIds : [];
-      if (Array.isArray(jobClientIds)) {
-        for (const clientId of jobClientIds) {
-          if (typeof clientId === "string" && clientId.trim()) clientIds.add(clientId.trim());
-        }
-      }
-    }
-
-    const currentClients = await Promise.all(
-      [...clientIds].map((clientId) => db.collection("clienti").doc(clientId).get()),
-    );
-    const recoverableClients = currentClients.filter((clientDoc) => clientDoc.exists);
-    const candidateEmails = recoverableClients.length > 0
-      // Current shared customer records always win; never mix old snapshots
-      // into a current record, even when that record has no usable address.
-      ? recoverableClients.map((clientDoc) => clientDoc.data()?.email)
-      // Legacy quotes without a retrievable customer record may still use
-      // real addresses from their old snapshot or previously recorded send.
-      : [
-          ...(quote.clientiInfo || []).map((client) => client.email),
-          ...(quote.sentTo ? quote.sentTo.split(",") : []),
-        ];
-    const recipientEmails = [...new Set(
-      candidateEmails
-        .filter(isRealEmail)
-        .map((email) => normalizeEmail(email)),
-    )];
+    const recipientEmails = await resolveQuoteRecipientEmails(quote);
 
     if (recipientEmails.length === 0) {
       return res.status(400).json({
@@ -1508,26 +1513,7 @@ router.post(
         });
       }
 
-      // Raccoglie TUTTE le email dei clienti
-      const recipientEmails: string[] = [];
-
-      // Aggiungi email da clientiInfo (tutti i clienti)
-      if (quote.clientiInfo && quote.clientiInfo.length > 0) {
-        quote.clientiInfo.forEach((cliente) => {
-          if (cliente.email && !recipientEmails.includes(cliente.email)) {
-            recipientEmails.push(cliente.email);
-          }
-        });
-      }
-
-      // Fallback: usa quote.sentTo se presente (split se contiene virgole)
-      if (recipientEmails.length === 0 && quote.sentTo) {
-        const sentToEmails = quote.sentTo
-          .split(",")
-          .map((e) => e.trim())
-          .filter((e) => e.length > 0);
-        recipientEmails.push(...sentToEmails);
-      }
+      const recipientEmails = await resolveQuoteRecipientEmails(quote);
 
       if (recipientEmails.length === 0) {
         return res.status(400).json({

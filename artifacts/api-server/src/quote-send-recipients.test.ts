@@ -72,6 +72,16 @@ async function sendQuote(quote: Record<string, any>) {
   return { status: response.status, body: await response.json() as any };
 }
 
+async function sendSignedNotification(quote: Record<string, any>) {
+  h.docs.quotes.quote1 = quote;
+  const response = await fetch(`${baseUrl}/api/quotes/quote-signed-notification`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ quoteId: "quote1" }),
+  });
+  return { status: response.status, body: await response.json() as any };
+}
+
 function quote(overrides: Record<string, any> = {}) {
   return {
     jobId: "job1",
@@ -88,6 +98,17 @@ function quote(overrides: Record<string, any> = {}) {
     }],
     ...overrides,
   };
+}
+
+function signedQuote(overrides: Record<string, any> = {}) {
+  return quote({
+    status: "firmato",
+    signature: {
+      clientName: "Mario Rossi",
+      signedAt: { toDate: () => new Date("2026-11-20T12:00:00Z") },
+    },
+    ...overrides,
+  });
 }
 
 describe("POST /api/quotes/send-quote — recipient resolution", () => {
@@ -156,5 +177,78 @@ describe("POST /api/quotes/send-quote — recipient resolution", () => {
     expect(h.sendGmailEmail.mock.calls[0][0]).toEqual(["legacy@example.test", "second@example.test"]);
     expect(body.recipientEmails).toEqual(["legacy@example.test", "second@example.test"]);
     expect(h.docs.quotes.quote1.sentTo).toBe("legacy@example.test, second@example.test");
+  });
+});
+
+describe("POST /api/quotes/quote-signed-notification — recipient resolution", () => {
+  it("sends the confirmation to the client's current email, not the old snapshot", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1"] };
+    h.docs.clienti.client1 = { email: "Nuovo.Indirizzo@example.test" };
+
+    const { status, body } = await sendSignedNotification(signedQuote());
+
+    expect(status).toBe(200);
+    expect(h.sendGmailEmail).toHaveBeenCalledWith(
+      ["nuovo.indirizzo@example.test"],
+      expect.any(String),
+      expect.any(String),
+    );
+    expect(body.recipientEmails).toEqual(["nuovo.indirizzo@example.test"]);
+  });
+
+  it("sends once to each current client on a multi-client quote", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1", "client2", "client1"] };
+    h.docs.clienti.client1 = { email: "uno@example.test" };
+    h.docs.clienti.client2 = { email: "DUE@example.test" };
+
+    const { status, body } = await sendSignedNotification(signedQuote({
+      clientiInfo: [
+        { id: "client1", email: "old-one@example.test", nome: "Uno" },
+        { id: "client2", email: "old-two@example.test", nome: "Due" },
+      ],
+    }));
+
+    expect(status).toBe(200);
+    expect(h.sendGmailEmail).toHaveBeenCalledOnce();
+    expect(h.sendGmailEmail.mock.calls[0][0]).toEqual(["uno@example.test", "due@example.test"]);
+    expect(body.recipientEmails).toEqual(["uno@example.test", "due@example.test"]);
+  });
+
+  it("does not send or use stale addresses if recoverable clients have no valid email", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1", "client2"] };
+    h.docs.clienti.client1 = { email: "nomail@placeholder.invalid" };
+    h.docs.clienti.client2 = { email: "not-an-email" };
+
+    const { status, body } = await sendSignedNotification(signedQuote({
+      sentTo: "previously-used@example.test",
+      clientiInfo: [
+        { id: "client1", email: "nomail@placeholder.invalid" },
+        { id: "client2", email: "old-valid-but-stale@example.test" },
+      ],
+    }));
+
+    expect(status).toBe(400);
+    expect(body.error).toBe("Email destinatario mancante");
+    expect(h.sendGmailEmail).not.toHaveBeenCalled();
+  });
+
+  it("uses validated historical addresses only when no client record is recoverable", async () => {
+    const { status, body } = await sendSignedNotification(signedQuote({
+      clienteId: undefined,
+      jobId: undefined,
+      clientiInfo: [
+        { id: "", email: "legacy@example.test" },
+        { id: "", email: "nomail@placeholder.invalid" },
+      ],
+      sentTo: "second@example.test, legacy@example.test",
+    }));
+
+    expect(status).toBe(200);
+    expect(h.sendGmailEmail).toHaveBeenCalledWith(
+      ["legacy@example.test", "second@example.test"],
+      expect.any(String),
+      expect.any(String),
+    );
+    expect(body.recipientEmails).toEqual(["legacy@example.test", "second@example.test"]);
   });
 });
