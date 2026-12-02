@@ -168,7 +168,7 @@ export default function PhotobooksManager({
   const [associationMismatchConfirmed, setAssociationMismatchConfirmed] = useState(false);
   const [gallerySearch, setGallerySearch] = useState('');
   const [bookSearch, setBookSearch] = useState('');
-  const [bookFilter, setBookFilter] = useState<'all' | 'attention' | 'approved'>('all');
+  const [bookFilter, setBookFilter] = useState<'all' | 'attention' | 'approved' | 'associations'>('all');
   const [archiveSearchDismissed, setArchiveSearchDismissed] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Photobook | null>(null);
   const [lockTarget, setLockTarget] = useState<Photobook | null>(null);
@@ -491,6 +491,10 @@ export default function PhotobooksManager({
   const archivedSearchExpanded = hasArchivedSearchMatches && !archiveSearchDismissed;
   const isArchivedExpanded = !!jobId || showArchived || archivedSearchExpanded;
   const approvedCount = activeBooks.filter((book) => book.approval?.version === book.currentVersion).length;
+  const associationWarningCount = books.reduce(
+    (total, book) => total + (book.associationWarnings?.length || 0),
+    0,
+  );
 
   const renderBook = (book: Photobook) => {
             const sourceLabel =
@@ -701,6 +705,7 @@ export default function PhotobooksManager({
         <div className="pb-overview-stat"><span>ALBUM ATTIVI</span><strong>{activeBooks.length.toString().padStart(2, '0')}</strong></div>
         <div className="pb-overview-stat"><span>RICHIESTE APERTE</span><strong className={totalPending ? 'is-warm' : ''}>{totalPending.toString().padStart(2, '0')}</strong></div>
         <div className="pb-overview-stat"><span>APPROVATI</span><strong>{approvedCount.toString().padStart(2, '0')}</strong></div>
+        <div className="pb-overview-stat"><span>AVVISI COLLEGAMENTO</span><strong className={associationWarningCount ? 'is-warm' : ''}>{associationWarningCount.toString().padStart(2, '0')}</strong></div>
       </section>
 
       {totalPending > 0 && (
@@ -742,12 +747,14 @@ export default function PhotobooksManager({
             <Select value={bookFilter} onValueChange={(value) => {
               setBookFilter(value as typeof bookFilter);
               setArchiveSearchDismissed(false);
+              if (value === 'associations') setShowDelivered(true);
             }}>
               <SelectTrigger aria-label="Filtra fotolibri"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Tutti gli stati</SelectItem>
                 <SelectItem value="attention">Con modifiche richieste</SelectItem>
                 <SelectItem value="approved">Approvati</SelectItem>
+                <SelectItem value="associations">Collegamenti da verificare</SelectItem>
               </SelectContent>
             </Select>
           </div>

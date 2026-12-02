@@ -11,6 +11,7 @@ const books = [
     galleryId: 'gallery-1',
     jobId: 'job-1',
     currentVersion: 1,
+    associationWarnings: undefined,
     approval: undefined,
   },
   {
@@ -22,6 +23,7 @@ const books = [
     galleryId: 'gallery-2',
     jobId: 'job-2',
     currentVersion: 1,
+    associationWarnings: ['La galleria è già collegata a un altro lavoro.'],
     approval: undefined,
   },
   {
@@ -33,6 +35,7 @@ const books = [
     galleryId: undefined,
     jobId: undefined,
     currentVersion: 1,
+    associationWarnings: undefined,
     approval: undefined,
   },
 ];
@@ -71,5 +74,28 @@ describe('filterPhotobookSections', () => {
     const result = filterPhotobookSections(books, 'luca', 'all', new Map());
     expect(result.visibleLinkedBooks.map((book) => book.id)).toEqual(['active']);
     expect(result.hasArchivedSearchMatches).toBe(false);
+  });
+
+  it('filtra gli avvisi dei collegamenti in coda e nell’archivio consegnati', () => {
+    const delivered = {
+      ...books[0],
+      id: 'delivered',
+      archived: true,
+      associationWarnings: [
+        'La galleria è già collegata a un altro lavoro.',
+        'I clienti della galleria non coincidono con quelli del lavoro selezionato.',
+      ],
+    };
+    const result = filterPhotobookSections(
+      [...books, delivered],
+      '',
+      'associations',
+      new Map(),
+    );
+
+    expect(result.visibleArchivedLinkedBooks.map((book) => book.id)).toEqual(['alice']);
+    expect(result.visibleDeliveredBooks.map((book) => book.id)).toEqual(['delivered']);
+    expect(result.visibleLinkedBooks).toEqual([]);
+    expect(result.visibleStandaloneBooks).toEqual([]);
   });
 });

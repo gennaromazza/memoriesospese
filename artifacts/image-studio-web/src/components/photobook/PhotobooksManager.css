@@ -70,7 +70,7 @@
 
 .pb-overview {
   display: grid;
-  grid-template-columns: minmax(230px, 1.7fr) repeat(3, minmax(100px, 0.7fr));
+  grid-template-columns: minmax(230px, 1.7fr) repeat(4, minmax(100px, 0.7fr));
   gap: 0;
   overflow: hidden;
   border: 1px solid var(--pb-line);
@@ -762,7 +762,7 @@ button.pb-status-chip {
   }
 
   .pb-overview {
-    grid-template-columns: minmax(200px, 1.4fr) repeat(3, minmax(85px, 0.7fr));
+    grid-template-columns: minmax(200px, 1.4fr) repeat(4, minmax(85px, 0.7fr));
   }
 
   .pb-overview-intro,
@@ -789,7 +789,7 @@ button.pb-status-chip {
   }
 
   .pb-overview {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .pb-overview-intro {

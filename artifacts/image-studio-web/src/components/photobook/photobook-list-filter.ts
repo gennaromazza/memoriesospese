@@ -1,10 +1,10 @@
 import type { Photobook } from '@shared/photobook-types';
 
-export type PhotobookListFilter = 'all' | 'attention' | 'approved';
+export type PhotobookListFilter = 'all' | 'attention' | 'approved' | 'associations';
 
 type SearchablePhotobook = Pick<
   Photobook,
-  'id' | 'locked' | 'archived' | 'jobId' | 'operationalJobId' | 'galleryId' | 'name' | 'clientName' | 'galleryName' | 'approval' | 'currentVersion'
+  'id' | 'locked' | 'archived' | 'jobId' | 'operationalJobId' | 'galleryId' | 'name' | 'clientName' | 'galleryName' | 'approval' | 'currentVersion' | 'associationWarnings'
 >;
 
 export function filterPhotobookSections<T extends SearchablePhotobook>(
@@ -27,7 +27,8 @@ export function filterPhotobookSections<T extends SearchablePhotobook>(
     const matchesStatus =
       filter === 'all' ||
       (filter === 'attention' && pending > 0) ||
-      (filter === 'approved' && approved);
+      (filter === 'approved' && approved) ||
+      (filter === 'associations' && !!book.associationWarnings?.length);
     return matchesSearch && matchesStatus;
   };
 
