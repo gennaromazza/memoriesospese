@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolvePhotobookLinks } from './photobook-operational-links.js';
+import { resolvePhotobookLinks, readPhotobookOperations } from './photobook-operational-links.js';
 
 describe('read-only operational links', () => {
   it('resolves a gallery-only legacy association and a reverse shipment link without mutation', () => {
@@ -28,5 +28,126 @@ describe('read-only operational links', () => {
   });
   it('blocks a linked shipment owned by another book', () => {
     expect(resolvePhotobookLinks({ id: 'b', labShipmentId: 's' }, null, [{ id: 's', photobookId: 'other' }]).operationalShipmentId).toBeNull();
+  });
+});
+
+function measuredDb(seed: Record<string, Record<string, any>>) {
+  const reads = { documents: 0, queries: [] as Array<{ collection: string; count: number }> };
+  const readDocument = (collection: string, id: string) => {
+    reads.documents += 1;
+    const value = seed[collection]?.[id];
+    return { id, exists: value !== undefined, data: () => value && structuredClone(value) };
+  };
+  const collectionRef = (name: string, state: {
+    filters: Array<[string, string, unknown]>;
+    pageSize?: number;
+    after?: string;
+    orderBy?: boolean;
+  }): any => ({
+    doc: (id: string) => ({ get: async () => readDocument(name, id) }),
+    where: (field: string, operator: string, value: unknown) =>
+      collectionRef(name, { ...state, filters: [...state.filters, [field, operator, value]] }),
+    orderBy: () => collectionRef(name, { ...state, orderBy: true }),
+    limit: (value: number) => collectionRef(name, { ...state, pageSize: value }),
+    startAfter: (value: string) => collectionRef(name, { ...state, after: value }),
+    get: async () => {
+      let docs = Object.entries(seed[name] || {})
+        .filter(([id, value]) => state.filters.every(([field, operator, expected]) =>
+          operator === '==' ? value[field] === expected
+            : operator === 'in' && Array.isArray(expected) ? expected.includes(value[field])
+              : false,
+        ))
+        .map(([id, value]) => ({ id, data: () => structuredClone(value) }));
+      if (state.orderBy) docs.sort((a, b) => a.id.localeCompare(b.id));
+      if (state.after) docs = docs.filter(doc => doc.id > state.after!);
+      if (state.pageSize) docs = docs.slice(0, state.pageSize);
+      reads.documents += docs.length;
+      reads.queries.push({ collection: name, count: docs.length });
+      return { docs };
+    },
+  });
+  return {
+    reads,
+    db: {
+      collection: (name: string) => collectionRef(name, { filters: [] }),
+      getAll: async (...refs: Array<{ get: () => Promise<any> }>) => Promise.all(refs.map(ref => ref.get())),
+    },
+  };
+}
+
+describe('readPhotobookOperations targeted reads', () => {
+  it('preserves direct, gallery-only, and reverse-shipment job links without scanning unrelated records', async () => {
+    const seed: Record<string, Record<string, any>> = {
+      photobooks: {
+        direct: { jobId: 'job', galleryId: 'direct-gallery' },
+        galleryOnly: { galleryId: 'job-gallery' },
+        shipmentOnly: {},
+        reverseOnly: { labShipmentId: 'reverse-only-shipment' },
+        ...Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`other-${i}`, { jobId: `other-job-${i}` }])),
+      },
+      galleries: {
+        'direct-gallery': { jobId: 'job' },
+        'job-gallery': { jobId: 'job' },
+        ...Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`other-gallery-${i}`, { jobId: `other-job-${i}` }])),
+      },
+      labShipments: {
+        'reverse-shipment': { photobookId: 'shipmentOnly', jobId: 'job' },
+        'direct-shipment': { photobookId: 'direct', jobId: 'job' },
+        'reverse-only-shipment': { jobId: 'job' },
+        ...Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`other-shipment-${i}`, { photobookId: `other-${i}`, jobId: `other-job-${i}` }])),
+      },
+    };
+    const { db, reads } = measuredDb(seed);
+    const before = structuredClone(seed);
+
+    const result = await readPhotobookOperations(db, { jobId: 'job' });
+    const allShipments = Object.entries(seed.labShipments).map(([id, data]) => ({ id, ...data }));
+    const expected = Object.entries(seed.photobooks)
+      .map(([id, book]) => ({
+        id,
+        ...book,
+        ...resolvePhotobookLinks(
+          { id, ...book },
+          book.galleryId ? seed.galleries[book.galleryId] : undefined,
+          allShipments,
+        ),
+      }))
+      .filter(book => book.associationJobIds.includes('job'));
+
+    expect(result).toEqual(expected);
+    expect(result).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'direct', operationalJobId: 'job', associatedShipmentIds: ['direct-shipment'] }),
+      expect.objectContaining({ id: 'galleryOnly', operationalJobId: 'job' }),
+      expect.objectContaining({ id: 'shipmentOnly', operationalJobId: 'job', associatedShipmentIds: ['reverse-shipment'] }),
+      expect.objectContaining({ id: 'reverseOnly', operationalJobId: 'job', associatedShipmentIds: ['reverse-only-shipment'] }),
+    ]));
+    expect(result).toHaveLength(4);
+    expect(reads.documents).toBeLessThan(20);
+    expect(reads.queries.every(query => query.count < 10)).toBe(true);
+    expect(seed).toEqual(before);
+  });
+
+  it('pages a large general list and reads only the current page', async () => {
+    const seed = {
+      photobooks: Object.fromEntries(Array.from({ length: 180 }, (_, i) => [`book-${String(i).padStart(3, '0')}`, { name: `Album ${i}` }])),
+      galleries: {},
+      labShipments: {},
+    };
+    const { db, reads } = measuredDb(seed);
+    const first = await readPhotobookOperations(db, { pageSize: 25 });
+    expect(first.photobooks).toHaveLength(25);
+    expect(first.hasMore).toBe(true);
+    expect(reads.documents).toBe(26); // 25 records plus the look-ahead row.
+
+    const ids = [...first.photobooks.map(book => book.id)];
+    let cursor = first.nextCursor;
+    while (cursor) {
+      const page = await readPhotobookOperations(db, { pageSize: 25, cursor });
+      ids.push(...page.photobooks.map(book => book.id));
+      cursor = page.nextCursor;
+    }
+    expect(ids).toHaveLength(180);
+    expect(new Set(ids).size).toBe(180);
+    expect(ids).toEqual(Object.keys(seed.photobooks).sort());
   });
 });

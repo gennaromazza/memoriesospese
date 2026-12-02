@@ -86,8 +86,11 @@ function resolveTimestamps(patch: any): any {
   return out;
 }
 
-function makeCollection(col: string) {
-  const filters: Array<[string, any]> = [];
+function makeCollection(
+  col: string,
+  filters: Array<[string, string, any]> = [],
+  options: { limit?: number; after?: string; ordered?: boolean } = {},
+) {
   const self: any = {
     doc: (id?: string) => makeDocRef(col, id || `auto${h.nextId++}`),
     add: async (data: any) => {
@@ -96,15 +99,21 @@ function makeCollection(col: string) {
       h.state[col][id] = JSON.parse(JSON.stringify(resolveTimestamps(data)));
       return makeDocRef(col, id);
     },
-    where: (f: string, _op: string, v: any) => {
-      filters.push([f, v]);
-      return self;
-    },
+    where: (field: string, operator: string, value: any) =>
+      makeCollection(col, [...filters, [field, operator, value]], options),
+    orderBy: () => makeCollection(col, filters, { ...options, ordered: true }),
+    startAfter: (value: string) => makeCollection(col, filters, { ...options, after: value }),
+    limit: (value: number) => makeCollection(col, filters, { ...options, limit: value }),
     get: async () => {
       const all = Object.entries(h.state[col] || {});
-      const docs = all
-        .filter(([, d]) => filters.every(([f, v]) => (d as any)[f] === v))
+      let docs = all
+        .filter(([, d]) => filters.every(([field, operator, value]) => operator === '=='
+          ? (d as any)[field] === value
+          : operator === 'in' && Array.isArray(value) && value.includes((d as any)[field])))
         .map(([id, d]) => ({ id, data: () => JSON.parse(JSON.stringify(d)) }));
+      if (options.ordered) docs.sort((a, b) => a.id.localeCompare(b.id));
+      if (options.after) docs = docs.filter(doc => doc.id > options.after!);
+      if (options.limit) docs = docs.slice(0, options.limit);
       return { docs, empty: docs.length === 0 };
     },
   };
@@ -112,7 +121,11 @@ function makeCollection(col: string) {
 }
 
 vi.mock('./firebase-admin.js', () => ({
-  db: { collection: (name: string) => makeCollection(name), runTransaction: async (run: any) => run({ get: (ref: any) => ref.get(), update: (ref: any, patch: any) => ref.update(patch) }) },
+  db: {
+    collection: (name: string) => makeCollection(name),
+    getAll: (...refs: Array<{ get: () => Promise<any> }>) => Promise.all(refs.map(ref => ref.get())),
+    runTransaction: async (run: any) => run({ get: (ref: any) => ref.get(), update: (ref: any, patch: any) => ref.update(patch) }),
+  },
   storage: {
     bucket: () => ({
       name: 'test',

@@ -63,7 +63,11 @@ export function doc(path: string): any {
     },
   };
 }
-export function collection(path: string, filters: [string, string, unknown][] = []): any {
+export function collection(
+  path: string,
+  filters: [string, string, unknown][] = [],
+  options: { limit?: number; after?: string; ordered?: boolean } = {},
+): any {
   return {
     doc: (id = `fixture-${services.nextId++}`) => doc(`${path}/${id}`),
     add: async (value: any) => {
@@ -72,14 +76,18 @@ export function collection(path: string, filters: [string, string, unknown][] = 
       return ref;
     },
     where: (key: string, op: string, value: unknown) => {
-      if (op !== '==' && op !== '<=') throw new Error(`Unsupported fixture operator: ${op}`);
-      return collection(path, [...filters, [key, op, value]]);
+      if (op !== '==' && op !== '<=' && op !== 'in') throw new Error(`Unsupported fixture operator: ${op}`);
+      return collection(path, [...filters, [key, op, value]], options);
     },
+    orderBy: () => collection(path, filters, { ...options, ordered: true }),
+    startAfter: (value: string) => collection(path, filters, { ...options, after: value }),
+    limit: (value: number) => collection(path, filters, { ...options, limit: value }),
     get: async () => {
-      const docs = [...services.docs].filter(([key, value]) =>
+      let docs = [...services.docs].filter(([key, value]) =>
         key.slice(0, key.lastIndexOf('/')) === path
         && filters.every(([field, operator, expected]) => {
           if (operator === '==') return value[field] === expected;
+          if (operator === 'in') return Array.isArray(expected) && expected.includes(value[field]);
           if (operator === '<=') {
             const timestamp = (entry: any) => {
               if (typeof entry?._seconds !== 'number') throw new Error(`Expected timestamp for ${field}`);
@@ -90,12 +98,16 @@ export function collection(path: string, filters: [string, string, unknown][] = 
           throw new Error(`Unsupported fixture operator: ${operator}`);
         }),
       ).map(([key]) => snapshot(key));
+      if (options.ordered) docs.sort((a, b) => a.id.localeCompare(b.id));
+      if (options.after) docs = docs.filter(doc => doc.id > options.after!);
+      if (options.limit) docs = docs.slice(0, options.limit);
       return { docs, empty: !docs.length, size: docs.length };
     },
   };
 }
 export const db = {
   collection,
+  getAll: async (...refs: Array<{ get: () => Promise<any> }>) => Promise.all(refs.map(ref => ref.get())),
   runTransaction: async (run: any) => {
     const previous = services.queue;
     let release!: () => void;

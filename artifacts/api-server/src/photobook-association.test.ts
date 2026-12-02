@@ -13,6 +13,7 @@ const fetch = jsonFetch<{
     locked?: boolean;
   };
   photobooks: Array<{ id: string; jobId?: string; operationalJobId?: string; associationWarnings: string[]; operationalShipmentId?: string }>;
+  books?: Array<{ id: string; operationalJobId?: string }>;
   code: string;
   warnings: string[];
 }>;
@@ -48,8 +49,11 @@ function makeDocRef(collectionName: string, id: string) {
   };
 }
 
-function makeCollection(collectionName: string) {
-  const filters: Array<[string, unknown]> = [];
+function makeCollection(
+  collectionName: string,
+  filters: Array<[string, string, unknown]> = [],
+  options: { limit?: number; after?: string; ordered?: boolean } = {},
+) {
   const collection: any = {
     doc: (id?: string) => makeDocRef(collectionName, id || `auto-${h.nextId++}`),
     add: async (data: any) => {
@@ -62,19 +66,24 @@ function makeCollection(collectionName: string) {
       };
       return makeDocRef(collectionName, id);
     },
-    where: (field: string, _operator: string, value: unknown) => {
-      filters.push([field, value]);
-      return collection;
-    },
-    limit: () => collection,
+    where: (field: string, operator: string, value: unknown) =>
+      makeCollection(collectionName, [...filters, [field, operator, value]], options),
+    orderBy: () => makeCollection(collectionName, filters, { ...options, ordered: true }),
+    startAfter: (value: string) => makeCollection(collectionName, filters, { ...options, after: value }),
+    limit: (value: number) => makeCollection(collectionName, filters, { ...options, limit: value }),
     get: async () => {
-      const docs = Object.entries(h.state[collectionName] || {})
-        .filter(([, value]) => filters.every(([field, expected]) => (value as any)[field] === expected))
+      let docs = Object.entries(h.state[collectionName] || {})
+        .filter(([, value]) => filters.every(([field, operator, expected]) => operator === '=='
+          ? (value as any)[field] === expected
+          : operator === 'in' && Array.isArray(expected) && expected.includes((value as any)[field])))
         .map(([id, value]) => ({
           id,
           exists: true,
           data: () => clone(value),
         }));
+      if (options.ordered) docs.sort((a, b) => a.id.localeCompare(b.id));
+      if (options.after) docs = docs.filter(doc => doc.id > options.after!);
+      if (options.limit) docs = docs.slice(0, options.limit);
       return { docs, empty: docs.length === 0 };
     },
   };
@@ -84,6 +93,7 @@ function makeCollection(collectionName: string) {
 vi.mock('./firebase-admin.js', () => ({
   db: {
     collection: (name: string) => makeCollection(name),
+    getAll: (...refs: Array<{ get: () => Promise<any> }>) => Promise.all(refs.map(ref => ref.get())),
     runTransaction: async (callback: any) => callback({
       get: (ref: any) => ref.get(),
       update: (ref: any, data: any) => ref.update(data),
@@ -217,6 +227,23 @@ describe('photobook Job-galleria association', () => {
       id: 'legacy', jobId: null, operationalJobId: 'withGalleries',
       operationalShipmentId: 'reverse', associationWarnings: [],
     });
+    expect(h.state).toEqual(before);
+  });
+
+  it('reads only the operational books connected to a job through legacy gallery and shipment links', async () => {
+    h.state.galleries.linked.jobId = 'withGalleries';
+    h.state.photobooks.legacy = { name: 'Album legacy', galleryId: 'linked', currentVersion: 1, versions: [] };
+    h.state.photobooks.reverse = { name: 'Album spedizione', currentVersion: 1, versions: [] };
+    h.state.labShipments = { reverse: { photobookId: 'reverse', jobId: 'withGalleries' } };
+    const before = clone(h.state);
+
+    const response = await fetch(`${baseUrl}/api/photobooks/mockup-jobs/withGalleries`);
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).books).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'legacy', operationalJobId: 'withGalleries' }),
+      expect.objectContaining({ id: 'reverse', operationalJobId: 'withGalleries' }),
+    ]));
     expect(h.state).toEqual(before);
   });
 

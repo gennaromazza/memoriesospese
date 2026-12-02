@@ -5,12 +5,13 @@
  */
 
 import { useEffect, useState } from 'react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useInfiniteQuery, useMutation } from '@tanstack/react-query';
 import { queryClient } from '@/lib/queryClient';
 import { useLocation } from 'wouter';
 import { useToast } from '@/hooks/use-toast';
 import {
-  listPhotobooks,
+  listPhotobookPage,
+  listPhotobookOperationsForJob,
   createPhotobook,
   deletePhotobook,
   updatePhotobook,
@@ -102,7 +103,7 @@ import PhotobookTutorial from '@/components/photobook/PhotobookTutorial';
 import { MockupStatusLine } from '@/components/photobook/MockupAdminFlow';
 import PhotobookMockupControls from '@/components/photobook/PhotobookMockupControls';
 import PhotobookShipmentOperations from '@/components/photobook/PhotobookShipmentOperations';
-import { booksForJob, refreshPhotobookOperations } from '@/lib/photobook-operations';
+import { refreshPhotobookOperations } from '@/lib/photobook-operations';
 import { shipmentHasManualDispatch, shipmentDispatchLabel } from '@/lib/lab-shipment-feedback';
 import './PhotobooksManager.css';
 import LabFileUploader from '@/components/jobs/operativo/LabFileUploader';
@@ -188,13 +189,28 @@ export default function PhotobooksManager({
   const [associateId, setAssociateId] = useState('');
   const [confirmAssociation, setConfirmAssociation] = useState(false);
 
-  const { data: allBooks = [], isLoading, isError: booksError, refetch: reloadBooks } = useQuery({
+  const generalBooksQuery = useInfiniteQuery({
     queryKey: ['/api/photobooks'],
-    queryFn: listPhotobooks,
+    queryFn: ({ pageParam }) => listPhotobookPage(pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: lastPage => lastPage.nextCursor ?? undefined,
+    enabled: !jobId || associateOpen,
     staleTime: 0,
     refetchOnMount: 'always',
   });
-  const books = booksForJob(allBooks, jobId);
+  const jobBooksQuery = useQuery({
+    queryKey: ['/api/photobooks', 'mockup-jobs', jobId],
+    queryFn: () => listPhotobookOperationsForJob(jobId!),
+    enabled: !!jobId,
+    staleTime: 0,
+    refetchOnMount: 'always',
+  });
+  const allBooks = (generalBooksQuery.data?.pages.flatMap(page => page.photobooks) || [])
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  const isLoading = jobId ? jobBooksQuery.isLoading : generalBooksQuery.isLoading;
+  const booksError = jobId ? jobBooksQuery.isError : generalBooksQuery.isError;
+  const reloadBooks = jobId ? jobBooksQuery.refetch : generalBooksQuery.refetch;
+  const books = jobId ? (jobBooksQuery.data || []) : allBooks;
   const associateMutation = useMutation({
     mutationFn: () => associatePhotobookJob(associateId, jobId!, confirmAssociation),
     onSuccess: () => {
@@ -214,6 +230,30 @@ export default function PhotobooksManager({
       }
     });
   }, []);
+  useEffect(() => {
+    if (jobId && associateOpen && generalBooksQuery.hasNextPage && !generalBooksQuery.isFetchingNextPage) {
+      void generalBooksQuery.fetchNextPage();
+    }
+  }, [
+    jobId,
+    associateOpen,
+    generalBooksQuery.hasNextPage,
+    generalBooksQuery.isFetchingNextPage,
+    generalBooksQuery.fetchNextPage,
+  ]);
+  const completeGeneralResultsRequested = !jobId && (
+    !!bookSearch.trim() || bookFilter !== 'all' || showArchived || showDelivered
+  );
+  useEffect(() => {
+    if (completeGeneralResultsRequested && generalBooksQuery.hasNextPage && !generalBooksQuery.isFetchingNextPage) {
+      void generalBooksQuery.fetchNextPage();
+    }
+  }, [
+    completeGeneralResultsRequested,
+    generalBooksQuery.hasNextPage,
+    generalBooksQuery.isFetchingNextPage,
+    generalBooksQuery.fetchNextPage,
+  ]);
   useEffect(() => {
     const target = new URLSearchParams(window.location.search).get('photobook');
     if (!target || !books.some(book => book.id === target)) return;
@@ -769,6 +809,13 @@ export default function PhotobooksManager({
         <div className="pb-empty"><BookImage className="h-8 w-8" /><strong>Nessun fotolibro ancora creato.</strong><span>Usa “Nuovo fotolibro” per iniziare.</span></div>
       ) : (
         <div className="pb-page-content">
+          {!jobId && generalBooksQuery.hasNextPage && (
+            <p className="text-center text-xs text-muted-foreground">
+              {completeGeneralResultsRequested
+                ? 'Caricamento degli altri fotolibri per completare la ricerca e i filtri…'
+                : `Caricati ${allBooks.length} fotolibri; caricane altri per estendere la lista.`}
+            </p>
+          )}
           {activeBooks.length > 0 ? (
             <div className="pb-active-sections">
               <section className="pb-book-section" data-testid="section-linked-photobooks">
@@ -864,6 +911,19 @@ export default function PhotobooksManager({
               )}
             </section>
           )}
+        </div>
+      )}
+      {!jobId && generalBooksQuery.hasNextPage && (
+        <div className="flex justify-center py-4">
+          <Button
+            variant="outline"
+            onClick={() => void generalBooksQuery.fetchNextPage()}
+            disabled={generalBooksQuery.isFetchingNextPage}
+            data-testid="button-load-more-photobooks"
+          >
+            {generalBooksQuery.isFetchingNextPage && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {generalBooksQuery.isFetchingNextPage ? 'Caricamento…' : 'Carica altri fotolibri'}
+          </Button>
         </div>
       )}
 

@@ -24,8 +24,7 @@ import { useToast } from "@/hooks/use-toast";
 import LabShipmentItem from "./LabShipmentItem";
 import { getJobShipments, createShipment } from "@/lib/labShipments";
 import { getAllLabs } from "@/lib/labs";
-import { listPhotobooks } from "@/lib/photobooks";
-import { booksForJob } from "@/lib/photobook-operations";
+import { listPhotobookOperationsForJob } from "@/lib/photobooks";
 import { defaultExpandedShipmentId, shipmentPresentation, shipmentDispatchCounts } from "@/lib/lab-shipment-feedback";
 import {
   LAB_SHIPMENT_DEFAULT_EXPIRY_DAYS,
@@ -61,8 +60,8 @@ export default function LabTrack({ jobId }: LabTrackProps) {
       shipment.pageTransfer?.status === 'running' || shipment.mockupDispatching) ? 2500 : false,
   });
   const booksQuery = useQuery({
-    queryKey: ['/api/photobooks'],
-    queryFn: listPhotobooks,
+    queryKey: ['/api/photobooks', 'mockup-jobs', jobId],
+    queryFn: () => listPhotobookOperationsForJob(jobId),
     staleTime: 0,
   });
 
@@ -98,7 +97,7 @@ export default function LabTrack({ jobId }: LabTrackProps) {
       }),
   });
 
-  const representedIds = new Set(booksForJob(booksQuery.data || [], jobId)
+  const representedIds = new Set((booksQuery.data || [])
     .flatMap(book => book.associatedShipmentIds || (book.labShipmentId ? [book.labShipmentId] : [])));
   const shipments = (shipmentsQuery.data || []).filter(shipment => !representedIds.has(shipment.id));
   const labs = labsQuery.data || [];

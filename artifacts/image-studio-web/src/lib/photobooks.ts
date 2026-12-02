@@ -34,9 +34,20 @@ async function json<T>(res: Response): Promise<T> {
 
 // ---------- Admin ----------
 
-export async function listPhotobooks(): Promise<Photobook[]> {
-  const res = await apiRequest('GET', '/api/photobooks');
-  return (await json<{ photobooks: Photobook[] }>(res)).photobooks;
+export async function listPhotobookPage(cursor?: string | null): Promise<{
+  photobooks: Photobook[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}> {
+  const params = new URLSearchParams({ limit: '50' });
+  if (cursor) params.set('cursor', cursor);
+  const res = await apiRequest('GET', `/api/photobooks?${params.toString()}`);
+  return json(res);
+}
+
+export async function listPhotobookOperationsForJob(jobId: string): Promise<Photobook[]> {
+  const res = await apiRequest('GET', `/api/photobooks/mockup-jobs/${encodeURIComponent(jobId)}`);
+  return (await json<{ books: Photobook[] }>(res)).books;
 }
 
 export async function createPhotobook(data: {

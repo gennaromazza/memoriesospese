@@ -879,7 +879,8 @@ router.get('/mockup-jobs/:jobId', async (req, res): Promise<HttpHandlerResult> =
     const data = job.data()!;
     const ids = [...new Set<string>([...(Array.isArray(data.clientiIds) ? data.clientiIds : []), ...(data.clienteId ? [data.clienteId] : [])])];
     const clients = await Promise.all(ids.map(id => db.collection('clienti').doc(id).get()));
-    const books = (await readPhotobookOperations(db)).filter((book: any) => book.associationJobIds.includes(job.id));
+    const books = (await readPhotobookOperations(db, { jobId: job.id }))
+      .sort((a: any, b: any) => (ts(b.createdAt) || '').localeCompare(ts(a.createdAt) || ''));
     res.setHeader('Cache-Control', 'private, no-store');
     res.json({
       contacts: clients.filter(c => c.exists).map(c => ({ id: c.id, name: [c.data()!.nome, c.data()!.cognome].filter(Boolean).join(' '), phone: c.data()!.whatsapp || c.data()!.cellulare1 || '' })),
@@ -921,14 +922,17 @@ router.patch('/requests/:requestId', async (req: Request, res: Response) => {
 });
 
 /** GET / — common read-only overview: never repair historical links on a GET. */
-router.get('/', async (_req: Request, res: Response) => {
+router.get('/', async (req: Request, res: Response) => {
   try {
-    const entries = await readPhotobookOperations(db);
+    const pageSize = Number(req.query.limit) || undefined;
+    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
+    const result = await readPhotobookOperations(db, { pageSize, cursor });
+    const entries = result.photobooks;
     const books = entries
       .map((e: any) => serializeBook(e.id, e))
       .sort((a: any, b: any) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     res.setHeader('Cache-Control', 'private, no-store');
-    return res.json({ photobooks: books });
+    return res.json({ ...result, photobooks: books });
   } catch (error) {
     console.error('[photobooks] Errore lista:', error);
     return res.status(500).json({ error: 'Errore interno del server' });

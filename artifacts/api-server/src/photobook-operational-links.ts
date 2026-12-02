@@ -1,4 +1,6 @@
 /** Read-only association resolution. Names never establish ownership. */
+import { FieldPath } from 'firebase-admin/firestore';
+
 export function resolvePhotobookLinks(book: any, gallery: any, shipments: any[]) {
   const warnings: string[] = [];
   const jobIds = new Set<string>();
@@ -31,23 +33,132 @@ export function resolvePhotobookLinks(book: any, gallery: any, shipments: any[])
   };
 }
 
-export async function readPhotobookOperations(db: any) {
-  const [books, shipments] = await Promise.all([
-    db.collection('photobooks').get(),
-    db.collection('labShipments').get(),
+const IN_QUERY_BATCH_SIZE = 30;
+const DOCUMENT_READ_BATCH_SIZE = 250;
+export const PHOTOBOOK_OPERATION_PAGE_SIZE = 50;
+const MAX_PHOTOBOOK_OPERATION_PAGE_SIZE = 100;
+
+function uniqueStrings(values: unknown[]): string[] {
+  return [...new Set(values.filter((value): value is string => typeof value === 'string' && !!value))];
+}
+
+async function readDocumentsByIds(db: any, collection: string, ids: string[]): Promise<any[]> {
+  const uniqueIds = [...new Set(ids)];
+  const batches: string[][] = [];
+  for (let offset = 0; offset < uniqueIds.length; offset += DOCUMENT_READ_BATCH_SIZE) {
+    batches.push(uniqueIds.slice(offset, offset + DOCUMENT_READ_BATCH_SIZE));
+  }
+  const snapshots = await Promise.all(batches.map(batch =>
+    db.getAll(...batch.map(id => db.collection(collection).doc(id))),
+  ));
+  return snapshots.flat().filter((snapshot: any) => snapshot.exists)
+    .map((snapshot: any) => ({ id: snapshot.id, ...snapshot.data() }));
+}
+
+async function readDocumentsWhereIn(db: any, collection: string, field: string, values: string[]): Promise<any[]> {
+  const uniqueValues = [...new Set(values)];
+  const batches: string[][] = [];
+  for (let offset = 0; offset < uniqueValues.length; offset += IN_QUERY_BATCH_SIZE) {
+    batches.push(uniqueValues.slice(offset, offset + IN_QUERY_BATCH_SIZE));
+  }
+  const snapshots = await Promise.all(batches.map(batch =>
+    db.collection(collection).where(field, 'in', batch).get(),
+  ));
+  return snapshots.flatMap((snapshot: any) =>
+    snapshot.docs.map((doc: any) => ({ id: doc.id, ...doc.data() })),
+  );
+}
+
+function entriesFromSnapshot(snapshot: any): any[] {
+  return snapshot.docs.map((doc: any) => ({ id: doc.id, ...doc.data() }));
+}
+
+/**
+ * Resolves operational links only for the requested records. Reverse historical
+ * links are looked up by their indexed foreign keys; GETs never repair data.
+ */
+export function readPhotobookOperations(
+  db: any,
+  options: { jobId: string },
+): Promise<any[]>;
+export function readPhotobookOperations(
+  db: any,
+  options?: { cursor?: string | null; pageSize?: number; jobId?: undefined },
+): Promise<{ photobooks: any[]; nextCursor: string | null; hasMore: boolean }>;
+export async function readPhotobookOperations(
+  db: any,
+  options: { jobId?: string; cursor?: string | null; pageSize?: number } = {},
+): Promise<any[] | { photobooks: any[]; nextCursor: string | null; hasMore: boolean }> {
+  let entries: any[];
+  let nextCursor: string | null = null;
+  let hasMore = false;
+
+  if (options.jobId) {
+    const [directBooks, linkedGalleries, jobShipments] = await Promise.all([
+      db.collection('photobooks').where('jobId', '==', options.jobId).get(),
+      db.collection('galleries').where('jobId', '==', options.jobId).get(),
+      db.collection('labShipments').where('jobId', '==', options.jobId).get(),
+    ]);
+    const galleryIds = linkedGalleries.docs.map((doc: any) => doc.id);
+    const galleryBooks = galleryIds.length
+      ? await readDocumentsWhereIn(db, 'photobooks', 'galleryId', galleryIds)
+      : [];
+    const shipmentBookIds = uniqueStrings(jobShipments.docs.map((doc: any) => doc.data()?.photobookId));
+    const shipmentIds = jobShipments.docs.map((doc: any) => doc.id);
+    const [shipmentBooks, booksLinkedFromShipment] = await Promise.all([
+      readDocumentsByIds(db, 'photobooks', shipmentBookIds),
+      readDocumentsWhereIn(db, 'photobooks', 'labShipmentId', shipmentIds),
+    ]);
+    const unique = new Map<string, any>();
+    for (const entry of [
+      ...entriesFromSnapshot(directBooks),
+      ...galleryBooks,
+      ...shipmentBooks,
+      ...booksLinkedFromShipment,
+    ]) unique.set(entry.id, entry);
+    entries = [...unique.values()];
+  } else {
+    const pageSize = Math.min(
+      MAX_PHOTOBOOK_OPERATION_PAGE_SIZE,
+      Math.max(1, Math.floor(options.pageSize || PHOTOBOOK_OPERATION_PAGE_SIZE)),
+    );
+    let query = db.collection('photobooks')
+      .orderBy(FieldPath.documentId())
+      .limit(pageSize + 1);
+    if (options.cursor) query = query.startAfter(options.cursor);
+    const snapshot = await query.get();
+    hasMore = snapshot.docs.length > pageSize;
+    const page = snapshot.docs.slice(0, pageSize);
+    nextCursor = hasMore ? page.at(-1)?.id || null : null;
+    entries = page.map((doc: any) => ({ id: doc.id, ...doc.data() }));
+  }
+
+  const bookIds = entries.map((book: any) => book.id);
+  const galleryIds = uniqueStrings(entries.map((book: any) => book.galleryId));
+  const linkedShipmentIds = uniqueStrings(entries.map((book: any) => book.labShipmentId));
+  const [galleries, shipmentsByBook] = await Promise.all([
+    readDocumentsByIds(db, 'galleries', galleryIds),
+    readDocumentsWhereIn(db, 'labShipments', 'photobookId', bookIds),
   ]);
-  const entries = books.docs.map((d: any) => ({ id: d.id, ...d.data() }));
-  const galleryIds = [...new Set<string>(entries.map((b: any) => b.galleryId).filter(Boolean))];
-  const linkedShipmentIds = [...new Set<string>(entries.map((b: any) => b.labShipmentId).filter(Boolean))];
-  const shipmentMap = new Map<string, any>(shipments.docs.map((d: any) => [d.id, { id: d.id, ...d.data() }]));
-  const [galleries, extraShipments] = await Promise.all([
-    Promise.all(galleryIds.map(id => db.collection('galleries').doc(id).get())),
-    Promise.all(linkedShipmentIds.filter(id => !shipmentMap.has(id)).map(id => db.collection('labShipments').doc(id).get())),
-  ]);
-  for (const d of extraShipments) if (d.exists) shipmentMap.set(d.id, { id: d.id, ...d.data() });
-  const galleryMap = new Map(galleries.filter(d => d.exists).map(d => [d.id, d.data()]));
-  return entries.map((book: any) => ({
+  const knownShipmentIds = new Set(shipmentsByBook.map((shipment: any) => shipment.id));
+  const linkedShipments = await readDocumentsByIds(
+    db,
+    'labShipments',
+    linkedShipmentIds.filter(id => !knownShipmentIds.has(id)),
+  );
+  const galleryMap = new Map(galleries.map((gallery: any) => [gallery.id, gallery]));
+  const shipmentMap = new Map<string, any>();
+  for (const shipment of [...shipmentsByBook, ...linkedShipments]) shipmentMap.set(shipment.id, shipment);
+  const resolved = entries.map((book: any) => ({
     ...book,
-    ...resolvePhotobookLinks(book, galleryMap.get(book.galleryId), [...shipmentMap.values()]),
+    ...resolvePhotobookLinks(
+      book,
+      galleryMap.get(book.galleryId),
+      [...shipmentMap.values()].filter((shipment: any) =>
+        shipment.photobookId === book.id || shipment.id === book.labShipmentId,
+      ),
+    ),
   }));
+
+  return options.jobId ? resolved : { photobooks: resolved, nextCursor, hasMore };
 }

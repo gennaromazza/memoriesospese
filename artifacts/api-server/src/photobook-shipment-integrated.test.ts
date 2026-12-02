@@ -23,7 +23,7 @@ vi.mock('./firebase-admin.js', async () => {
 });
 vi.mock('firebase-admin/firestore', async () => {
   const { FieldValue, Timestamp } = await import('./test-utils/photobook-integrated-services');
-  return { FieldValue, Timestamp };
+  return { FieldValue, Timestamp, FieldPath: { documentId: () => '__name__' } };
 });
 vi.mock('./google-drive.js', async () => (await import('./test-utils/photobook-integrated-services')).drive);
 vi.mock('./drive-request.js', async importOriginal => {
