@@ -93,7 +93,10 @@ function calculateCorrectQuoteTotal(quote: Quote): number {
  * Risolve i destinatari da schede cliente correnti. Gli snapshot e gli invii
  * precedenti sono ammessi solo per preventivi legacy senza schede recuperabili.
  */
-async function resolveQuoteRecipientEmails(quote: Quote): Promise<string[]> {
+async function resolveQuoteRecipientEmails(
+  quote: Quote,
+  options: { allowHistoricalFallback?: boolean } = {},
+): Promise<string[]> {
   const isRealEmail = (value: unknown): value is string => {
     if (typeof value !== "string") return false;
     const email = normalizeEmail(value);
@@ -125,13 +128,18 @@ async function resolveQuoteRecipientEmails(quote: Quote): Promise<string[]> {
     [...clientIds].map((clientId) => db.collection("clienti").doc(clientId).get()),
   );
   const recoverableClients = currentClients.filter((clientDoc) => clientDoc.exists);
-  const candidateEmails = recoverableClients.length > 0
+  let candidateEmails: unknown[];
+  if (recoverableClients.length > 0) {
     // Non mescolare recapiti storici con schede cliente attuali recuperabili.
-    ? recoverableClients.map((clientDoc) => clientDoc.data()?.email)
-    : [
+    candidateEmails = recoverableClients.map((clientDoc) => clientDoc.data()?.email);
+  } else if (options.allowHistoricalFallback !== false) {
+    candidateEmails = [
         ...(quote.clientiInfo || []).map((client) => client.email),
         ...(quote.sentTo ? quote.sentTo.split(",") : []),
-      ];
+    ];
+  } else {
+    candidateEmails = [];
+  }
 
   return [...new Set(
     candidateEmails
@@ -2143,8 +2151,7 @@ router.patch(
       let emailSent = false;
       if (sendEmail) {
         try {
-          // Fetch job e clienti per email
-          let clientEmail: string | null = null;
+          // Fetch job e tutti i recapiti correnti dei clienti collegati.
           let jobInfo: any = null;
 
           if (quote.jobId) {
@@ -2155,21 +2162,13 @@ router.patch(
                 nomeEvento: jobData?.nomeEvento,
                 eventDate: jobData?.eventDate,
               };
-
-              // Recupera email da clienti collegati
-              if (jobData?.clientiIds && jobData.clientiIds.length > 0) {
-                const clienteDoc = await db
-                  .collection("clienti")
-                  .doc(jobData.clientiIds[0])
-                  .get();
-                if (clienteDoc.exists) {
-                  clientEmail = clienteDoc.data()?.email || null;
-                }
-              }
             }
           }
 
-          if (clientEmail) {
+          const recipientEmails = await resolveQuoteRecipientEmails(quote, {
+            allowHistoricalFallback: false,
+          });
+          if (recipientEmails.length > 0) {
             // Genera email conferma firma
             const studioInfo = await getStudioContactInfo();
             const baseUrl =
@@ -2193,7 +2192,7 @@ router.patch(
             );
 
             await sendGmailEmail(
-              clientEmail,
+              recipientEmails,
               `Contratto Firmato - ${jobInfo?.nomeEvento || "Il tuo evento"}`,
               emailHTML,
               undefined,
@@ -2206,7 +2205,7 @@ router.patch(
             );
 
             emailSent = true;
-            console.log(`✅ Email conferma firma manuale inviata a ${clientEmail}`);
+            console.log(`✅ Email conferma firma manuale inviata a ${recipientEmails.join(", ")}`);
           } else {
             console.log("⚠️ Nessuna email cliente trovata per invio conferma firma manuale");
           }

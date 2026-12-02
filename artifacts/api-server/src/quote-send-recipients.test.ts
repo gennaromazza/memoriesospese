@@ -21,15 +21,29 @@ vi.mock("./firebase-admin.js", () => ({
           if (!h.docs[name]?.[id]) throw new Error(`Document missing: ${name}/${id}`);
           Object.assign(h.docs[name][id], patch);
         },
+        set: async (patch: Record<string, unknown>) => {
+          h.docs[name] ??= {};
+          h.docs[name][id] = { ...h.docs[name][id], ...patch };
+        },
       }),
+      add: async () => ({ id: "audit-event" }),
     }),
   },
   FieldValue: {},
 }));
 
-vi.mock("firebase-admin/auth", () => ({ getAuth: vi.fn() }));
+vi.mock("firebase-admin/auth", () => ({
+  getAuth: vi.fn(() => ({
+    verifyIdToken: vi.fn(async () => ({
+      email: "gennaro.mazzacane@gmail.com",
+      uid: "admin-user",
+    })),
+  })),
+}));
 vi.mock("./admin-security/admin-guard.js", () => ({ adminPasskeyGate: vi.fn(async () => null) }));
 vi.mock("./job-aggregates.js", () => ({ recomputeJobQuoteStatus: vi.fn(async () => {}) }));
+vi.mock("./follow-up-routes.js", () => ({ recordFollowUpEvent: vi.fn(async () => {}) }));
+vi.mock("./job-routes.js", () => ({ ensureJobCalendarEvent: vi.fn(async () => {}) }));
 vi.mock("./email-routes.js", () => ({
   sendGmailEmail: h.sendGmailEmail,
   authenticateFirebase: (_req: any, _res: any, next: () => void) => next(),
@@ -97,6 +111,22 @@ async function sendPaymentReminder(quoteData: Record<string, any>, overrides: Re
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ paymentScheduleId: "schedule1", paymentIndex: 0 }),
+  });
+  return { status: response.status, body: await response.json() as any };
+}
+
+async function recordManualSignature(quoteData: Record<string, any>) {
+  h.docs.quotes.quote1 = quoteData;
+  const response = await fetch(`${baseUrl}/api/quotes/quote1/signature/manual`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer admin-token",
+    },
+    body: JSON.stringify({
+      clientName: "Mario Rossi",
+      signedAt: "2026-11-20T12:00:00.000Z",
+    }),
   });
   return { status: response.status, body: await response.json() as any };
 }
@@ -344,5 +374,84 @@ describe("POST /api/quotes/payment-reminder — recipient resolution", () => {
       expect.any(String),
     );
     expect(body.recipientEmails).toEqual(["legacy@example.test", "second@example.test"]);
+  });
+});
+
+describe("PATCH /api/quotes/:id/signature/manual — recipient resolution", () => {
+  it("confirms a manual signature using every current customer email", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1", "client2"] };
+    h.docs.clienti.client1 = { email: "Nuovo.Uno@example.test" };
+    h.docs.clienti.client2 = { email: "NUOVO.DUE@example.test" };
+
+    const { status, body } = await recordManualSignature(quote({
+      clientiInfo: [
+        { id: "client1", email: "old-one@example.test" },
+        { id: "client2", email: "old-two@example.test" },
+      ],
+      sentTo: "previously-used@example.test",
+    }));
+
+    expect(status).toBe(200);
+    expect(body.emailSent).toBe(true);
+    expect(h.sendGmailEmail.mock.calls[0][0]).toEqual([
+      "nuovo.uno@example.test",
+      "nuovo.due@example.test",
+    ]);
+    expect(h.sendGmailEmail).toHaveBeenCalledTimes(2);
+    expect(h.sendGmailEmail.mock.calls[0][1]).toContain("Contratto Firmato");
+    expect(h.sendGmailEmail.mock.calls[1][0]).toBe("studio@example.test");
+  });
+
+  it("sends once to each unique customer email when client references repeat", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1", "client2", "client1"] };
+    h.docs.clienti.client1 = { email: "shared@example.test" };
+    h.docs.clienti.client2 = { email: "SHARED@example.test" };
+
+    const { status, body } = await recordManualSignature(quote({
+      clientiInfo: [
+        { id: "client1", email: "old-one@example.test" },
+        { id: "client2", email: "old-two@example.test" },
+      ],
+    }));
+
+    expect(status).toBe(200);
+    expect(body.emailSent).toBe(true);
+    expect(h.sendGmailEmail).toHaveBeenCalledTimes(2);
+    expect(h.sendGmailEmail.mock.calls[0][0]).toEqual(["shared@example.test"]);
+    expect(h.sendGmailEmail.mock.calls[1][0]).toBe("studio@example.test");
+  });
+
+  it("does not deliver to placeholders, invalid addresses, or stale snapshots", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1", "client2"] };
+    h.docs.clienti.client1 = { email: "nomail@placeholder.invalid" };
+    h.docs.clienti.client2 = { email: "not-an-email" };
+
+    const { status, body } = await recordManualSignature(quote({
+      clientiInfo: [
+        { id: "client1", email: "old-one@example.test" },
+        { id: "client2", email: "old-two@example.test" },
+      ],
+      sentTo: "previously-used@example.test",
+    }));
+
+    expect(status).toBe(200);
+    expect(body.emailSent).toBe(false);
+    expect(h.sendGmailEmail).toHaveBeenCalledOnce();
+    expect(h.sendGmailEmail.mock.calls[0][0]).toBe("studio@example.test");
+  });
+
+  it("does not fall back to historical addresses when customer records are missing", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["missing-client"] };
+
+    const { status, body } = await recordManualSignature(quote({
+      clienteId: undefined,
+      clientiInfo: [{ id: "missing-client", email: "stale@example.test" }],
+      sentTo: "previously-used@example.test",
+    }));
+
+    expect(status).toBe(200);
+    expect(body.emailSent).toBe(false);
+    expect(h.sendGmailEmail).toHaveBeenCalledOnce();
+    expect(h.sendGmailEmail.mock.calls[0][0]).toBe("studio@example.test");
   });
 });
