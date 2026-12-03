@@ -153,6 +153,57 @@ async function openManager(page: Page, expandShipmentDetails = true) {
   await showPrintQueue(page, expandShipmentDetails);
 }
 
+it('aggiorna il totale mostrato dopo creazione, archiviazione ed eliminazione senza caricare tutto l’elenco', async () => {
+  resetIntegratedServices();
+  const createdAt = Timestamp.fromDate(new Date('2020-01-01T00:00:00Z'));
+  for (let index = 0; index < 120; index += 1) {
+    const id = `book-${String(index).padStart(3, '0')}`;
+    services.docs.set(`photobooks/${id}`, {
+      name: `Album ${index}`,
+      currentVersion: 1,
+      versions: [{ version: 1, pageCount: 0 }],
+      locked: false,
+      createdAt,
+      updatedAt: createdAt,
+    });
+  }
+
+  const page = await context!.newPage();
+  try {
+    await openManager(page);
+    const resultCount = page.getByTestId('photobook-result-count');
+    await browserExpect(resultCount).toHaveText('Risultati caricati: 50 · Fotolibri totali: 120');
+    await browserExpect(page.getByTestId('button-load-more-photobooks')).toBeVisible();
+    await browserExpect(page.getByTestId('photobook-status-count-active')).toHaveText('120');
+
+    await page.getByTestId('button-create-photobook').click();
+    await page.getByTestId('button-photobook-mode-standalone').click();
+    await page.getByTestId('input-photobook-name').fill('Album nuovo per conteggio');
+    await page.getByTestId('button-confirm-create-photobook').click();
+    await browserExpect(page.getByTestId('button-back-to-photobooks')).toBeVisible();
+    await page.getByTestId('button-back-to-photobooks').click();
+    await browserExpect(resultCount).toHaveText('Risultati caricati: 50 · Fotolibri totali: 121');
+    await browserExpect(page.getByTestId('photobook-status-count-active')).toHaveText('121');
+    await browserExpect(page.getByTestId('button-load-more-photobooks')).toBeVisible();
+
+    await page.getByTestId('button-archive-photobook-book-000').click();
+    await page.getByRole('button', { name: 'Conferma archiviazione' }).click();
+    await browserExpect(resultCount).toHaveText('Risultati caricati: 50 · Fotolibri totali: 121');
+    await browserExpect(page.getByTestId('photobook-status-count-active')).toHaveText('120');
+    await browserExpect(page.getByTestId('photobook-status-count-delivered')).toHaveText('01');
+    await browserExpect(page.getByTestId('button-load-more-photobooks')).toBeVisible();
+
+    await page.getByTestId('button-delete-photobook-book-001').click();
+    await page.getByRole('button', { name: 'Elimina', exact: true }).click();
+    await browserExpect(resultCount).toHaveText('Risultati caricati: 50 · Fotolibri totali: 120');
+    await browserExpect(page.getByTestId('photobook-status-count-active')).toHaveText('119');
+    await browserExpect(page.getByTestId('photobook-status-count-delivered')).toHaveText('01');
+    await browserExpect(page.getByTestId('button-load-more-photobooks')).toBeVisible();
+  } finally {
+    await page.close();
+  }
+}, 60_000);
+
 function resetIntegratedServices() {
   services.docs.clear();
   services.objects.clear();

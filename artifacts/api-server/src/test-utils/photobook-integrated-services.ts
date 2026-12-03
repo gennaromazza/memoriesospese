@@ -79,6 +79,20 @@ export function collection(
       if (op !== '==' && op !== '<=' && op !== 'in') throw new Error(`Unsupported fixture operator: ${op}`);
       return collection(path, [...filters, [key, op, value]], options);
     },
+    count: () => ({
+      get: async () => ({
+        data: () => ({
+          count: [...services.docs].filter(([key, value]) =>
+            key.slice(0, key.lastIndexOf('/')) === path
+            && filters.every(([field, operator, expected]) =>
+              operator === '==' ? value[field] === expected
+                : operator === 'in' && Array.isArray(expected) ? expected.includes(value[field])
+                  : false,
+            ),
+          ).length,
+        }),
+      }),
+    }),
     orderBy: () => collection(path, filters, { ...options, ordered: true }),
     startAfter: (value: string) => collection(path, filters, { ...options, after: value }),
     limit: (value: number) => collection(path, filters, { ...options, limit: value }),
@@ -107,6 +121,13 @@ export function collection(
 }
 export const db = {
   collection,
+  batch: () => {
+    const deletes: Array<{ delete: () => Promise<void> }> = [];
+    return {
+      delete: (ref: { delete: () => Promise<void> }) => deletes.push(ref),
+      commit: async () => Promise.all(deletes.map(ref => ref.delete())),
+    };
+  },
   getAll: async (...refs: Array<{ get: () => Promise<any> }>) => Promise.all(refs.map(ref => ref.get())),
   runTransaction: async (run: any) => {
     const previous = services.queue;
