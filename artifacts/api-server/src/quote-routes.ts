@@ -149,6 +149,106 @@ async function resolveQuoteRecipientEmails(
   )];
 }
 
+type QuoteSignatureRecipientReview = {
+  clients: Array<{
+    clientId: string;
+    name: string;
+    email: string | null;
+    valid: boolean;
+    issue: "missing_record" | "missing_email" | "invalid_email" | null;
+  }>;
+  recipientEmails: string[];
+};
+
+/**
+ * Legge solo le schede cliente correnti. Gli snapshot del preventivo servono
+ * al massimo per identificare il cliente, mai per recuperare un indirizzo.
+ */
+async function resolveQuoteSignatureRecipientReview(
+  quote: Quote,
+): Promise<QuoteSignatureRecipientReview> {
+  const snapshotById = new Map(
+    (quote.clientiInfo || [])
+      .filter((client) => typeof client.id === "string" && client.id.trim())
+      .map((client) => [client.id.trim(), client]),
+  );
+  const clientIds = new Set<string>();
+  if (typeof quote.clienteId === "string" && quote.clienteId.trim()) {
+    clientIds.add(quote.clienteId.trim());
+  }
+  for (const client of quote.clientiInfo || []) {
+    if (typeof client.id === "string" && client.id.trim()) {
+      clientIds.add(client.id.trim());
+    }
+  }
+
+  if (quote.jobId) {
+    const jobDoc = await db.collection("jobs").doc(quote.jobId).get();
+    const jobClientIds = jobDoc.exists ? jobDoc.data()?.clientiIds : [];
+    if (Array.isArray(jobClientIds)) {
+      for (const clientId of jobClientIds) {
+        if (typeof clientId === "string" && clientId.trim()) {
+          clientIds.add(clientId.trim());
+        }
+      }
+    }
+  }
+
+  const clients = await Promise.all(
+    [...clientIds].map(async (clientId) => {
+      const clientDoc = await db.collection("clienti").doc(clientId).get();
+      const current = clientDoc.exists ? clientDoc.data() : undefined;
+      const snapshot = snapshotById.get(clientId);
+      const name = current
+        ? `${current.nome || ""} ${current.cognome || ""}`.trim()
+        : `${snapshot?.nome || ""} ${snapshot?.cognome || ""}`.trim();
+
+      if (!current) {
+        return {
+          clientId,
+          name: name || "Cliente",
+          email: null,
+          valid: false,
+          issue: "missing_record" as const,
+        };
+      }
+
+      const rawEmail = typeof current.email === "string" ? current.email.trim() : "";
+      if (!rawEmail) {
+        return {
+          clientId,
+          name: name || "Cliente",
+          email: null,
+          valid: false,
+          issue: "missing_email" as const,
+        };
+      }
+
+      const normalizedEmail = normalizeEmail(rawEmail);
+      const valid = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(normalizedEmail)
+        && !normalizedEmail.includes("nomail@")
+        && !normalizedEmail.endsWith("@noemail.local")
+        && !normalizedEmail.endsWith("@placeholder.com");
+      return {
+        clientId,
+        name: name || "Cliente",
+        email: valid ? normalizedEmail : rawEmail,
+        valid,
+        issue: valid ? null : "invalid_email" as const,
+      };
+    }),
+  );
+
+  return {
+    clients,
+    recipientEmails: [...new Set(
+      clients
+        .filter((client) => client.valid && client.email)
+        .map((client) => normalizeEmail(client.email!)),
+    )],
+  };
+}
+
 /**
  * Middleware: Verifica autenticazione Firebase e permessi admin
  * Protegge endpoint admin da accesso non autorizzato
@@ -2086,6 +2186,39 @@ router.patch(
 );
 
 /**
+ * GET /api/quotes/:id/signature/recipients
+ * Mostra i recapiti correnti collegati prima dell'inserimento firma manuale
+ * Admin-only + Firebase Auth
+ */
+router.get(
+  "/:id/signature/recipients",
+  verifyAdminAuth,
+  async (req: Request, res: Response) => {
+    try {
+      const quoteDoc = await db.collection("quotes").doc(req.params.id).get();
+      if (!quoteDoc.exists) {
+        return res.status(404).json({
+          error: "Preventivo non trovato",
+          message: "Il preventivo specificato non esiste",
+        });
+      }
+
+      const review = await resolveQuoteSignatureRecipientReview({
+        id: quoteDoc.id,
+        ...quoteDoc.data(),
+      } as Quote);
+      return res.status(200).json({ success: true, ...review });
+    } catch (error) {
+      console.error("❌ Errore caricamento destinatari firma:", error);
+      return res.status(500).json({
+        error: "Errore server",
+        message: error instanceof Error ? error.message : "Errore sconosciuto",
+      });
+    }
+  },
+);
+
+/**
  * PATCH /api/quotes/:id/signature/manual
  * Inserimento manuale firma cliente (retroattiva o forzata)
  * Admin-only + Firebase Auth
@@ -2099,7 +2232,13 @@ router.patch(
   async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
-      const { clientName, signedAt, reason, sendEmail = true } = req.body;
+      const {
+        clientName,
+        signedAt,
+        reason,
+        sendEmail = true,
+        confirmedRecipientEmails,
+      } = req.body;
       const adminEmail = (req as any).verifiedAdmin.email;
 
       // 1. Validate input
@@ -2123,6 +2262,31 @@ router.patch(
 
       const quote = { id: quoteDoc.id, ...quoteDoc.data() } as Quote;
       const signedAtDate = new Date(signedAt);
+      let recipientReview: QuoteSignatureRecipientReview | null = null;
+
+      if (sendEmail) {
+        if (
+          !Array.isArray(confirmedRecipientEmails) ||
+          confirmedRecipientEmails.some((email: unknown) => typeof email !== "string")
+        ) {
+          return res.status(400).json({
+            error: "Destinatari non confermati",
+            message: "Rivedi e conferma i destinatari prima di inserire la firma.",
+          });
+        }
+
+        recipientReview = await resolveQuoteSignatureRecipientReview(quote);
+        const confirmedEmails = [...new Set(
+          confirmedRecipientEmails.map((email: string) => normalizeEmail(email)),
+        )];
+        if (JSON.stringify(confirmedEmails) !== JSON.stringify(recipientReview.recipientEmails)) {
+          return res.status(409).json({
+            error: "Destinatari aggiornati",
+            message: "I recapiti sono cambiati. Controlla i destinatari aggiornati prima di confermare la firma.",
+            recipientReview,
+          });
+        }
+      }
 
       // 3. Crea oggetto firma manuale
       const manualSignature = {
@@ -2178,7 +2342,8 @@ router.patch(
         sendEmail ? "failed" : "not_requested";
       if (sendEmail) {
         try {
-          // Fetch job e tutti i recapiti correnti dei clienti collegati.
+          // Fetch job info. I destinatari sono gli stessi appena verificati
+          // rispetto alla conferma mostrata nel pannello.
           let jobInfo: any = null;
 
           if (quote.jobId) {
@@ -2192,9 +2357,7 @@ router.patch(
             }
           }
 
-          const recipientEmails = await resolveQuoteRecipientEmails(quote, {
-            allowHistoricalFallback: false,
-          });
+          const recipientEmails = recipientReview?.recipientEmails || [];
           if (recipientEmails.length > 0) {
             // Genera email conferma firma
             const studioInfo = await getStudioContactInfo();
@@ -2293,6 +2456,7 @@ router.patch(
           insertedBy: adminEmail,
         },
         emailSent,
+        recipientEmails: recipientReview?.recipientEmails || [],
         emailStatus,
         emailMessage: {
           sent: "Email di conferma inviata ai clienti.",

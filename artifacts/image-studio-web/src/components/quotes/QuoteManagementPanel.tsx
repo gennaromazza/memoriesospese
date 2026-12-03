@@ -54,6 +54,17 @@ interface QuoteManagementPanelProps {
   quote: Quote;
 }
 
+interface SignatureRecipientReview {
+  clients: Array<{
+    clientId: string;
+    name: string;
+    email: string | null;
+    valid: boolean;
+    issue: 'missing_record' | 'missing_email' | 'invalid_email' | null;
+  }>;
+  recipientEmails: string[];
+}
+
 const statusLabels: Record<QuoteStatus, string> = {
   bozza: 'Bozza',
   inviato: 'Inviato',
@@ -88,6 +99,17 @@ export default function QuoteManagementPanel({ quote }: QuoteManagementPanelProp
     clientName: '',
     signedAt: '',
     reason: ''
+  });
+
+  const signatureRecipientsQuery = useQuery<SignatureRecipientReview>({
+    queryKey: ['/api/quotes', quote.id, 'signature-recipients'],
+    queryFn: async () => {
+      const res = await apiRequest('GET', `/api/quotes/${quote.id}/signature/recipients`);
+      return res.json();
+    },
+    enabled: showSignatureDialog,
+    staleTime: 0,
+    refetchOnWindowFocus: false
   });
 
   // Fetch audit log
@@ -149,7 +171,10 @@ export default function QuoteManagementPanel({ quote }: QuoteManagementPanelProp
   // Mutation firma manuale
   const signatureManualMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest('PATCH', `/api/quotes/${quote.id}/signature/manual`, signatureData);
+      const res = await apiRequest('PATCH', `/api/quotes/${quote.id}/signature/manual`, {
+        ...signatureData,
+        confirmedRecipientEmails: signatureRecipientsQuery.data?.recipientEmails
+      });
       return res.json();
     },
     onSuccess: (data) => {
@@ -176,9 +201,14 @@ export default function QuoteManagementPanel({ quote }: QuoteManagementPanelProp
     onError: (error: any) => {
       toast({
         title: '❌ Errore inserimento firma',
-        description: error.message || 'Impossibile inserire la firma',
+        description: error.message?.startsWith('409:')
+          ? 'I recapiti sono cambiati. È stato aggiornato l’elenco: controllalo e conferma di nuovo.'
+          : error.message || 'Impossibile inserire la firma',
         variant: 'destructive'
       });
+      if (error.message?.startsWith('409:')) {
+        void signatureRecipientsQuery.refetch();
+      }
     }
   });
 
@@ -545,6 +575,101 @@ export default function QuoteManagementPanel({ quote }: QuoteManagementPanelProp
               />
             </div>
 
+            <div className="space-y-3 rounded-md border p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium">Destinatari della conferma</p>
+                  <p className="text-xs text-muted-foreground">
+                    Recapiti letti dalle schede cliente attuali
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void signatureRecipientsQuery.refetch()}
+                  disabled={signatureRecipientsQuery.isFetching}
+                >
+                  {signatureRecipientsQuery.isFetching ? 'Aggiornamento...' : 'Aggiorna'}
+                </Button>
+              </div>
+
+              {signatureRecipientsQuery.isError && (
+                <Alert variant="destructive">
+                  <AlertTriangle className="h-4 w-4" />
+                  <AlertDescription className="flex items-center justify-between gap-2">
+                    <span>Non è stato possibile caricare i destinatari. Riprova prima di confermare.</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void signatureRecipientsQuery.refetch()}
+                    >
+                      Riprova
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              {signatureRecipientsQuery.isFetching && !signatureRecipientsQuery.data && (
+                <p className="text-sm text-muted-foreground">Caricamento dei recapiti attuali...</p>
+              )}
+
+              {signatureRecipientsQuery.data && (
+                <div className="space-y-3">
+                  {signatureRecipientsQuery.isFetching && (
+                    <p className="text-xs text-muted-foreground">Verifica dei recapiti più recenti...</p>
+                  )}
+
+                  {signatureRecipientsQuery.data.recipientEmails.length > 0 ? (
+                    <div className="space-y-1">
+                      <p className="text-xs font-medium text-muted-foreground">Riceveranno l’email</p>
+                      <ul className="list-disc space-y-1 pl-5 text-sm">
+                        {signatureRecipientsQuery.data.recipientEmails.map((email) => (
+                          <li key={email}>{email}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : (
+                    <Alert>
+                      <AlertTriangle className="h-4 w-4" />
+                      <AlertDescription className="text-sm">
+                        Nessun indirizzo valido: la firma verrà registrata senza inviare la conferma ai clienti.
+                      </AlertDescription>
+                    </Alert>
+                  )}
+
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium text-muted-foreground">Schede cliente collegate</p>
+                    {signatureRecipientsQuery.data.clients.length > 0 ? (
+                      <ul className="space-y-2 text-sm">
+                        {signatureRecipientsQuery.data.clients.map((client) => (
+                          <li key={client.clientId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                            <span>{client.name}</span>
+                            {client.valid ? (
+                              <span className="text-muted-foreground">{client.email}</span>
+                            ) : (
+                              <span className="text-destructive">
+                                {client.issue === 'missing_record'
+                                  ? 'Scheda cliente non trovata; email storiche non utilizzate'
+                                  : client.issue === 'missing_email'
+                                    ? 'Email mancante'
+                                    : `${client.email} · email non valida`}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">
+                        Nessuna scheda cliente collegata; non verranno usati recapiti storici.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <Alert>
               <AlertTriangle className="h-4 w-4" />
               <AlertDescription className="text-sm">
@@ -562,9 +687,18 @@ export default function QuoteManagementPanel({ quote }: QuoteManagementPanelProp
             </Button>
             <Button
               onClick={handleSubmitManualSignature}
-              disabled={signatureManualMutation.isPending}
+              disabled={
+                signatureManualMutation.isPending ||
+                signatureRecipientsQuery.isFetching ||
+                signatureRecipientsQuery.isError ||
+                !signatureRecipientsQuery.data
+              }
             >
-              {signatureManualMutation.isPending ? 'Inserimento...' : 'Inserisci Firma'}
+              {signatureManualMutation.isPending
+                ? 'Inserimento...'
+                : signatureRecipientsQuery.data?.recipientEmails.length === 0
+                  ? 'Inserisci firma senza email'
+                  : 'Inserisci Firma'}
             </Button>
           </DialogFooter>
         </DialogContent>

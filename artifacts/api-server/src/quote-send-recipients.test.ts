@@ -131,8 +131,21 @@ async function sendPaymentReminder(
   return { status: response.status, body: await response.json() as any };
 }
 
-async function recordManualSignature(quoteData: Record<string, any>) {
+async function previewManualSignatureRecipients(quoteData: Record<string, any>) {
   h.docs.quotes.quote1 = quoteData;
+  const response = await fetch(`${baseUrl}/api/quotes/quote1/signature/recipients`, {
+    headers: { Authorization: "Bearer admin-token" },
+  });
+  return { status: response.status, body: await response.json() as any };
+}
+
+async function recordManualSignature(
+  quoteData: Record<string, any>,
+  recipients?: string[],
+) {
+  h.docs.quotes.quote1 = quoteData;
+  const confirmedRecipientEmails = recipients
+    ?? (await previewManualSignatureRecipients(quoteData)).body.recipientEmails;
   const response = await fetch(`${baseUrl}/api/quotes/quote1/signature/manual`, {
     method: "PATCH",
     headers: {
@@ -142,6 +155,7 @@ async function recordManualSignature(quoteData: Record<string, any>) {
     body: JSON.stringify({
       clientName: "Mario Rossi",
       signedAt: "2026-11-20T12:00:00.000Z",
+      confirmedRecipientEmails,
     }),
   });
   return { status: response.status, body: await response.json() as any };
@@ -474,6 +488,68 @@ describe("POST /api/quotes/payment-reminder — recipient resolution", () => {
 });
 
 describe("PATCH /api/quotes/:id/signature/manual — recipient resolution", () => {
+  it("previews current valid addresses and flags missing or invalid customer contacts", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1", "client2", "client3"] };
+    h.docs.clienti.client1 = { nome: "Uno", cognome: "Attuale", email: "NUOVO@example.test" };
+    h.docs.clienti.client2 = { nome: "Due", cognome: "Attuale", email: "indirizzo-non-valido" };
+
+    const { status, body } = await previewManualSignatureRecipients(quote({
+      clientiInfo: [
+        { id: "client1", nome: "Uno", cognome: "Storico", email: "old-one@example.test" },
+        { id: "client2", nome: "Due", cognome: "Storico", email: "old-two@example.test" },
+        { id: "client3", nome: "Tre", cognome: "Storico", email: "old-three@example.test" },
+      ],
+      sentTo: "previously-used@example.test",
+    }));
+
+    expect(status).toBe(200);
+    expect(body.recipientEmails).toEqual(["nuovo@example.test"]);
+    expect(body.clients).toEqual([
+      {
+        clientId: "client1",
+        name: "Uno Attuale",
+        email: "nuovo@example.test",
+        valid: true,
+        issue: null,
+      },
+      {
+        clientId: "client2",
+        name: "Due Attuale",
+        email: "indirizzo-non-valido",
+        valid: false,
+        issue: "invalid_email",
+      },
+      {
+        clientId: "client3",
+        name: "Tre Storico",
+        email: null,
+        valid: false,
+        issue: "missing_record",
+      },
+    ]);
+    expect(JSON.stringify(body)).not.toContain("old-one@example.test");
+    expect(JSON.stringify(body)).not.toContain("old-two@example.test");
+    expect(JSON.stringify(body)).not.toContain("old-three@example.test");
+    expect(JSON.stringify(body)).not.toContain("previously-used@example.test");
+  });
+
+  it("blocks signature if current recipients changed after review", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1"] };
+    h.docs.clienti.client1 = { email: "prima@example.test" };
+    const quoteData = quote();
+    const preview = await previewManualSignatureRecipients(quoteData);
+    expect(preview.body.recipientEmails).toEqual(["prima@example.test"]);
+
+    h.docs.clienti.client1.email = "dopo@example.test";
+    const { status, body } = await recordManualSignature(quoteData, preview.body.recipientEmails);
+
+    expect(status).toBe(409);
+    expect(body.recipientReview.recipientEmails).toEqual(["dopo@example.test"]);
+    expect(h.docs.quotes.quote1.status).toBe("bozza");
+    expect(h.docs.quotes.quote1.signature).toBeUndefined();
+    expect(h.sendGmailEmail).not.toHaveBeenCalled();
+  });
+
   it("confirms a manual signature using every current customer email", async () => {
     h.docs.jobs.job1 = { clientiIds: ["client1", "client2"] };
     h.docs.clienti.client1 = { email: "Nuovo.Uno@example.test" };
@@ -490,6 +566,10 @@ describe("PATCH /api/quotes/:id/signature/manual — recipient resolution", () =
     expect(status).toBe(200);
     expect(body.emailSent).toBe(true);
     expect(body.emailStatus).toBe("sent");
+    expect(body.recipientEmails).toEqual([
+      "nuovo.uno@example.test",
+      "nuovo.due@example.test",
+    ]);
     expect(h.sendGmailEmail.mock.calls[0][0]).toEqual([
       "nuovo.uno@example.test",
       "nuovo.due@example.test",
