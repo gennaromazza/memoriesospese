@@ -53,6 +53,10 @@ function applyPatch(target: any, patch: Record<string, any>) {
 function makeDocRef(col: string, id: string) {
   return {
     id,
+    set: async (data: any) => {
+      h.state[col] ||= {};
+      h.state[col][id] = JSON.parse(JSON.stringify(resolveTimestamps(data)));
+    },
     get: async () => {
       const d = h.state[col]?.[id];
       return { exists: !!d, id, ref: makeDocRef(col, id), data: () => (d ? JSON.parse(JSON.stringify(d)) : undefined) };
@@ -124,7 +128,11 @@ vi.mock('./firebase-admin.js', () => ({
   db: {
     collection: (name: string) => makeCollection(name),
     getAll: (...refs: Array<{ get: () => Promise<any> }>) => Promise.all(refs.map(ref => ref.get())),
-    runTransaction: async (run: any) => run({ get: (ref: any) => ref.get(), update: (ref: any, patch: any) => ref.update(patch) }),
+    runTransaction: async (run: any) => run({
+      get: (ref: any) => ref.get(),
+      update: (ref: any, patch: any) => ref.update(patch),
+      set: (ref: any, data: any) => ref.set(data),
+    }),
   },
   storage: {
     bucket: () => ({

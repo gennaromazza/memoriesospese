@@ -1,13 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
-import { resolvePhotobookLinks, readPhotobookOperations } from './photobook-operational-links.js';
+import {
+  buildPhotobookSearchIndex,
+  ensurePhotobookSearchIndex,
+  PHOTOBOOK_SEARCH_INDEX_COLLECTION,
+  resolvePhotobookLinks,
+  readPhotobookOperations,
+} from './photobook-operational-links.js';
 
 const routeTestState = vi.hoisted(() => ({
   db: null as any,
   reads: null as {
     documents: number;
     fullDocumentReads: number;
+    fullDocumentReadsByCollection: Record<string, number>;
     aggregations: number;
     queries: Array<{ collection: string; count: number; selectedFields?: string[] }>;
   } | null,
@@ -18,6 +25,8 @@ vi.mock('./firebase-admin.js', () => ({
   db: {
     collection: (...args: any[]) => routeTestState.db.collection(...args),
     getAll: (...args: any[]) => routeTestState.db.getAll(...args),
+    runTransaction: (...args: any[]) => routeTestState.db.runTransaction(...args),
+    batch: (...args: any[]) => routeTestState.db.batch(...args),
   },
   storage: { bucket: () => ({ name: 'test-bucket' }) },
   FieldValue: { serverTimestamp: () => new Date() },
@@ -76,10 +85,37 @@ describe('read-only operational links', () => {
   });
 });
 
+describe('photobook search index backfill', () => {
+  it('indexes legacy books once and stores searchable fields with their partial-match grams', async () => {
+    const { db, reads } = measuredDb({
+      photobooks: {
+        legacy: { name: 'Album Rossi', clientName: 'Famiglia Bianchi', galleryId: 'g-1' },
+        second: { name: 'Matrimonio Luca' },
+      },
+    });
+
+    expect(buildPhotobookSearchIndex({ name: 'Album Rossi' })).toMatchObject({
+      fields: ['album rossi'],
+      grams: expect.arrayContaining(['a', 'al', 'alb', 'ros']),
+    });
+    await ensurePhotobookSearchIndex(db);
+
+    const index = await db.collection(PHOTOBOOK_SEARCH_INDEX_COLLECTION).doc('legacy').get();
+    expect(index.data()).toMatchObject({
+      fields: ['album rossi', 'famiglia bianchi', 'g-1'],
+      grams: expect.arrayContaining(['fam', 'bia', 'g-']),
+    });
+    const scannedPages = reads.queries.filter(query => query.collection === 'photobooks').length;
+    await ensurePhotobookSearchIndex(db);
+    expect(reads.queries.filter(query => query.collection === 'photobooks')).toHaveLength(scannedPages);
+  });
+});
+
 function measuredDb(seed: Record<string, Record<string, any>>) {
   const reads = {
     documents: 0,
     fullDocumentReads: 0,
+    fullDocumentReadsByCollection: {} as Record<string, number>,
     aggregations: 0,
     queries: [] as Array<{ collection: string; count: number; selectedFields?: string[] }>,
   };
@@ -87,13 +123,36 @@ function measuredDb(seed: Record<string, Record<string, any>>) {
     Object.entries(seed[name] || {}).filter(([id, value]) => filters.every(([field, operator, expected]) =>
       operator === '==' ? value[field] === expected
         : operator === 'in' && Array.isArray(expected) ? expected.includes(value[field])
+          : operator === 'array-contains' && Array.isArray(value[field]) ? value[field].includes(expected)
           : false,
     )).map(([id, value]) => ({ id, value }));
   const readDocument = (collection: string, id: string) => {
     reads.documents += 1;
     reads.fullDocumentReads += 1;
+    reads.fullDocumentReadsByCollection[collection] = (reads.fullDocumentReadsByCollection[collection] || 0) + 1;
     const value = seed[collection]?.[id];
-    return { id, exists: value !== undefined, data: () => value && structuredClone(value) };
+    return { id, exists: value !== undefined, ref: docRef(collection, id), data: () => value && structuredClone(value) };
+  };
+  let generatedId = 0;
+  const docRef = (name: string, id: string) => ({
+    id,
+    collectionName: name,
+    get: async () => readDocument(name, id),
+    set: async (value: any) => {
+      seed[name] ||= {};
+      seed[name][id] = structuredClone(value);
+    },
+    collection: () => ({
+      get: async () => ({ docs: [], size: 0 }),
+    }),
+  });
+  const applyWrites = (writes: Array<{ type: string; ref: any; value?: any }>) => {
+    for (const write of writes) {
+      seed[write.ref.collectionName] ||= {};
+      if (write.type === 'delete') delete seed[write.ref.collectionName][write.ref.id];
+      else if (write.type === 'update') Object.assign(seed[write.ref.collectionName][write.ref.id], write.value);
+      else seed[write.ref.collectionName][write.ref.id] = structuredClone(write.value);
+    }
   };
   const collectionRef = (name: string, state: {
     filters: Array<[string, string, unknown]>;
@@ -102,7 +161,12 @@ function measuredDb(seed: Record<string, Record<string, any>>) {
     orderBy?: boolean;
     selectedFields?: string[];
   }): any => ({
-    doc: (id: string) => ({ get: async () => readDocument(name, id) }),
+    doc: (id?: string) => docRef(name, id || `generated-${++generatedId}`),
+    add: async (value: any) => {
+      const ref = docRef(name, `generated-${++generatedId}`);
+      await ref.set(value);
+      return ref;
+    },
     where: (field: string, operator: string, value: unknown) =>
       collectionRef(name, { ...state, filters: [...state.filters, [field, operator, value]] }),
     count: () => ({
@@ -141,6 +205,26 @@ function measuredDb(seed: Record<string, Record<string, any>>) {
     db: {
       collection: (name: string) => collectionRef(name, { filters: [] }),
       getAll: async (...refs: Array<{ get: () => Promise<any> }>) => Promise.all(refs.map(ref => ref.get())),
+      runTransaction: async (callback: (tx: any) => Promise<any>) => {
+        const writes: Array<{ type: string; ref: any; value?: any }> = [];
+        const result = await callback({
+          get: (ref: any) => ref.get(),
+          set: (ref: any, value: any) => writes.push({ type: 'set', ref, value }),
+          update: (ref: any, value: any) => writes.push({ type: 'update', ref, value }),
+          delete: (ref: any) => writes.push({ type: 'delete', ref }),
+        });
+        applyWrites(writes);
+        return result;
+      },
+      batch: () => {
+        const writes: Array<{ type: string; ref: any; value?: any }> = [];
+        return {
+          set: (ref: any, value: any) => { writes.push({ type: 'set', ref, value }); return undefined; },
+          update: (ref: any, value: any) => { writes.push({ type: 'update', ref, value }); return undefined; },
+          delete: (ref: any) => { writes.push({ type: 'delete', ref }); return undefined; },
+          commit: async () => applyWrites(writes),
+        };
+      },
     },
   };
 }
@@ -302,6 +386,7 @@ describe('admin photobook list route pagination', () => {
         f: { name: 'Print queue B', locked: true, archived: false },
       },
       galleries: {},
+      jobs: { 'job-1': { clientNames: ['Alice Rossi'] } },
       labShipments: {},
     });
     routeTestState.db = db;
@@ -355,6 +440,12 @@ describe('admin photobook list route pagination', () => {
   });
 
   it('searches matching metadata across the library and paginates only matching books', async () => {
+    await ensurePhotobookSearchIndex(routeTestState.db);
+    routeTestState.reads!.documents = 0;
+    routeTestState.reads!.fullDocumentReads = 0;
+    routeTestState.reads!.aggregations = 0;
+    routeTestState.reads!.queries = [];
+
     const firstResponse = await fetch(`${baseUrl}/api/photobooks?limit=1&search=alice`);
     expect(firstResponse.status).toBe(200);
     const firstPage = await firstResponse.json() as {
@@ -367,11 +458,9 @@ describe('admin photobook list route pagination', () => {
     expect(firstPage.totalCount).toBe(2);
     expect(firstPage.hasMore).toBe(true);
     expect(firstPage.nextCursor).toBe('b');
-    expect(routeTestState.reads?.queries).toContainEqual(expect.objectContaining({
-      collection: 'photobooks',
-      selectedFields: ['name', 'clientName', 'galleryName', 'galleryId', 'jobId'],
-    }));
-    expect(routeTestState.reads?.fullDocumentReads).toBe(1);
+    expect(routeTestState.reads?.queries.some(query => query.collection === PHOTOBOOK_SEARCH_INDEX_COLLECTION)).toBe(true);
+    expect(routeTestState.reads?.queries.some(query => query.collection === 'photobooks' && query.selectedFields)).toBe(false);
+    expect(routeTestState.reads?.fullDocumentReadsByCollection.photobooks).toBe(1);
 
     const secondResponse = await fetch(
       `${baseUrl}/api/photobooks?limit=1&search=alice&cursor=${encodeURIComponent(firstPage.nextCursor!)}`,
@@ -387,13 +476,46 @@ describe('admin photobook list route pagination', () => {
     expect(secondPage.totalCount).toBeUndefined();
     expect(secondPage.hasMore).toBe(false);
     expect(secondPage.nextCursor).toBeNull();
-    expect(routeTestState.reads?.fullDocumentReads).toBe(2);
+    expect(routeTestState.reads?.fullDocumentReadsByCollection.photobooks).toBe(2);
   });
 
   it('rejects oversized search text before scanning the library', async () => {
     const response = await fetch(`${baseUrl}/api/photobooks?search=${'a'.repeat(121)}`);
     expect(response.status).toBe(400);
     expect(routeTestState.reads?.documents).toBe(0);
+  });
+
+  it('keeps the index synchronized through creation, rename, association, and deletion', async () => {
+    const createResponse = await fetch(`${baseUrl}/api/photobooks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Album iniziale', mockupPath: 'studio' }),
+    });
+    expect(createResponse.status).toBe(200);
+    const created = await createResponse.json() as { photobook: { id: string } };
+    const indexRef = routeTestState.db.collection(PHOTOBOOK_SEARCH_INDEX_COLLECTION).doc(created.photobook.id);
+    expect((await indexRef.get()).data()?.fields).toContain('album iniziale');
+
+    const renameResponse = await fetch(`${baseUrl}/api/photobooks/${created.photobook.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Album rinominato' }),
+    });
+    expect(renameResponse.status).toBe(200);
+    expect((await indexRef.get()).data()?.fields).toContain('album rinominato');
+    expect((await indexRef.get()).data()?.fields).not.toContain('album iniziale');
+
+    const associateResponse = await fetch(`${baseUrl}/api/photobooks/${created.photobook.id}/associate-job`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobId: 'job-1' }),
+    });
+    expect(associateResponse.status).toBe(200);
+    expect((await indexRef.get()).data()?.fields).toContain('job-1');
+
+    const deleteResponse = await fetch(`${baseUrl}/api/photobooks/${created.photobook.id}`, { method: 'DELETE' });
+    expect(deleteResponse.status).toBe(200);
+    expect((await indexRef.get()).exists).toBe(false);
   });
 
   it('finds an album beyond the first 250-record scan batch without loading every full album', async () => {
@@ -410,6 +532,11 @@ describe('admin photobook list route pagination', () => {
     });
     routeTestState.db = db;
     routeTestState.reads = reads;
+    await ensurePhotobookSearchIndex(db);
+    reads.documents = 0;
+    reads.fullDocumentReads = 0;
+    reads.aggregations = 0;
+    reads.queries = [];
 
     const response = await fetch(`${baseUrl}/api/photobooks?limit=10&search=rara`);
     expect(response.status).toBe(200);
@@ -421,7 +548,8 @@ describe('admin photobook list route pagination', () => {
     expect(result.photobooks.map(book => book.id)).toEqual(['book-275']);
     expect(result.totalCount).toBe(1);
     expect(result.hasMore).toBe(false);
-    expect(reads.fullDocumentReads).toBe(1);
-    expect(reads.queries.filter(query => query.selectedFields).reduce((total, query) => total + query.count, 0)).toBe(300);
+    expect(reads.fullDocumentReadsByCollection.photobooks).toBe(1);
+    expect(reads.queries.filter(query => query.collection === 'photobooks')).toHaveLength(0);
+    expect(reads.queries.find(query => query.collection === PHOTOBOOK_SEARCH_INDEX_COLLECTION)?.count).toBe(1);
   });
 });

@@ -37,7 +37,11 @@ import { copyPhotobookPage, verifyPhotobookDrivePages } from './photobook-drive-
 import { createPhotobookMockupRouter } from './photobook-mockup-routes.js';
 import { createVersionDraft, publishVersion, PhotobookVersionError } from './photobook-version-workflow.js';
 import { newPhotobookOperation, operationAbandoned, watchPhotobookOperation } from './photobook-operation.js';
-import { readPhotobookOperations } from './photobook-operational-links.js';
+import {
+  buildPhotobookSearchIndex,
+  PHOTOBOOK_SEARCH_INDEX_COLLECTION,
+  readPhotobookOperations,
+} from './photobook-operational-links.js';
 
 const router: Router = express.Router();
 
@@ -103,6 +107,19 @@ function serializeBook(id: string, d: any): any {
     createdAt: ts(d.createdAt),
     updatedAt: ts(d.updatedAt),
   };
+}
+
+async function updatePhotobookWithSearchIndex(ref: any, updates: Record<string, unknown>): Promise<boolean> {
+  return db.runTransaction(async (tx: any) => {
+    const current = await tx.get(ref);
+    if (!current.exists) return false;
+    tx.update(ref, updates);
+    tx.set(
+      db.collection(PHOTOBOOK_SEARCH_INDEX_COLLECTION).doc(ref.id),
+      buildPhotobookSearchIndex({ ...current.data(), ...updates }),
+    );
+    return true;
+  });
 }
 
 function serializePage(id: string, d: any): any {
@@ -1007,7 +1024,11 @@ router.post('/', async (req: Request, res: Response) => {
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     };
-    const ref = await db.collection(BOOKS_COL).add(docData);
+    const ref = db.collection(BOOKS_COL).doc();
+    const batch = db.batch();
+    batch.set(ref, docData);
+    batch.set(db.collection(PHOTOBOOK_SEARCH_INDEX_COLLECTION).doc(ref.id), buildPhotobookSearchIndex(docData));
+    await batch.commit();
     const saved = await ref.get();
     console.log(
       `📖 [photobooks] Creato fotolibro "${name}"${normalizedJobId ? ` per lavoro ${normalizedJobId}` : ' autonomo'}`,
@@ -1075,7 +1096,9 @@ router.patch('/:id', async (req: Request, res: Response) => {
     if (typeof req.body?.jobId === 'string' && req.body.jobId.trim()) {
       return res.status(409).json({ error: 'Usa Associa esistente nella scheda lavoro per verificare i collegamenti prima di modificarli.' });
     }
-    await ref.update(updates);
+    if (!await updatePhotobookWithSearchIndex(ref, updates)) {
+      return res.status(404).json({ error: 'Fotolibro non trovato' });
+    }
     const saved = await ref.get();
     return res.json({ photobook: serializeBook(ref.id, saved.data()) });
   } catch (error) {
@@ -1118,6 +1141,10 @@ router.post('/:id/associate-job', async (req: Request, res: Response) => {
           associationOverride: { jobId, galleryId: book.galleryId, galleryJobId: galleryDoc.data()?.jobId || null },
         } : {}),
       });
+      tx.set(
+        db.collection(PHOTOBOOK_SEARCH_INDEX_COLLECTION).doc(bookRef.id),
+        buildPhotobookSearchIndex({ ...book, jobId }),
+      );
     });
     const saved = await bookRef.get();
     return res.json({ photobook: serializeBook(bookRef.id, saved.data()) });
@@ -1145,7 +1172,8 @@ router.delete('/:id', async (req: Request, res: Response) => {
     ]);
 
     // Elimina i documenti in batch (max 500 per batch)
-    const allDocs = [...pagesSnap.docs, ...reqSnap.docs, ...mockupsSnap.docs, ...mockupAssetsSnap.docs, ...mockupOffersSnap.docs, ...mockupHistorySnap.docs, ...mockupAttachmentsSnap.docs, doc];
+    const searchIndexRef = db.collection(PHOTOBOOK_SEARCH_INDEX_COLLECTION).doc(ref.id);
+    const allDocs = [...pagesSnap.docs, ...reqSnap.docs, ...mockupsSnap.docs, ...mockupAssetsSnap.docs, ...mockupOffersSnap.docs, ...mockupHistorySnap.docs, ...mockupAttachmentsSnap.docs, doc, { ref: searchIndexRef }];
     for (let i = 0; i < allDocs.length; i += 450) {
       const batch = db.batch();
       for (const d of allDocs.slice(i, i + 450)) batch.delete(d.ref);
@@ -1946,7 +1974,9 @@ router.post('/:id/lab-shipment', async (req: any, res: Response) => {
       updatedAt: FieldValue.serverTimestamp(),
     };
     if (jobId) photobookUpdate.jobId = jobId;
-    await ref.update(photobookUpdate);
+    if (!await updatePhotobookWithSearchIndex(ref, photobookUpdate)) {
+      throw new Error('Fotolibro non trovato durante il salvataggio della spedizione');
+    }
 
     // Trasferimento pagine in BACKGROUND: con fotolibri grandi (50+ pagine ad
     // alta risoluzione) la copia sequenziale può durare minuti e far scadere la

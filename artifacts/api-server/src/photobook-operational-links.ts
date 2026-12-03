@@ -35,9 +35,99 @@ export function resolvePhotobookLinks(book: any, gallery: any, shipments: any[])
 
 const IN_QUERY_BATCH_SIZE = 30;
 const DOCUMENT_READ_BATCH_SIZE = 250;
-const PHOTOBOOK_SEARCH_SCAN_BATCH_SIZE = 250;
+export const PHOTOBOOK_SEARCH_INDEX_COLLECTION = 'photobookSearchIndex';
+const PHOTOBOOK_SEARCH_INDEX_STATE_COLLECTION = 'photobookSearchIndexState';
+const PHOTOBOOK_SEARCH_INDEX_VERSION = 1;
+const PHOTOBOOK_SEARCH_BACKFILL_BATCH_SIZE = 250;
+const PHOTOBOOK_SEARCH_INDEX_WRITE_CONCURRENCY = 25;
 export const PHOTOBOOK_OPERATION_PAGE_SIZE = 50;
 const MAX_PHOTOBOOK_OPERATION_PAGE_SIZE = 100;
+
+let searchIndexBackfillPromise: Promise<void> | null = null;
+
+function normalizedPhotobookSearchFields(book: any): string[] {
+  return ['name', 'clientName', 'galleryName', 'galleryId', 'jobId']
+    .map(field => book[field])
+    .filter((value): value is string => typeof value === 'string' && value.length > 0)
+    .map(value => value.toLocaleLowerCase());
+}
+
+function makeSearchGrams(value: string): string[] {
+  const characters = Array.from(value);
+  const grams = new Set<string>();
+  for (let width = 1; width <= Math.min(3, characters.length); width += 1) {
+    for (let start = 0; start <= characters.length - width; start += 1) {
+      grams.add(characters.slice(start, start + width).join(''));
+    }
+  }
+  return [...grams];
+}
+
+export function buildPhotobookSearchIndex(book: any): {
+  version: number;
+  fields: string[];
+  grams: string[];
+} {
+  const fields = normalizedPhotobookSearchFields(book);
+  return {
+    version: PHOTOBOOK_SEARCH_INDEX_VERSION,
+    fields,
+    grams: [...new Set(fields.flatMap(makeSearchGrams))],
+  };
+}
+
+async function indexPhotobookForSearch(db: any, id: string): Promise<void> {
+  const bookRef = db.collection('photobooks').doc(id);
+  const indexRef = db.collection(PHOTOBOOK_SEARCH_INDEX_COLLECTION).doc(id);
+  await db.runTransaction(async (tx: any) => {
+    const [indexDoc, bookDoc] = await Promise.all([tx.get(indexRef), tx.get(bookRef)]);
+    if (!bookDoc.exists || indexDoc.data()?.version === PHOTOBOOK_SEARCH_INDEX_VERSION) return;
+    tx.set(indexRef, buildPhotobookSearchIndex(bookDoc.data()));
+  });
+}
+
+/**
+ * One-time, resumable bootstrap for albums created before the search index.
+ * Writes are idempotent and re-read the source document transactionally, so a
+ * concurrent rename or association change cannot leave a stale index behind.
+ */
+export async function ensurePhotobookSearchIndex(db: any): Promise<void> {
+  const stateRef = db.collection(PHOTOBOOK_SEARCH_INDEX_STATE_COLLECTION).doc('current');
+  const state = await stateRef.get();
+  if (state.exists && state.data()?.version === PHOTOBOOK_SEARCH_INDEX_VERSION && state.data()?.complete === true) return;
+  if (searchIndexBackfillPromise) return searchIndexBackfillPromise;
+
+  searchIndexBackfillPromise = (async () => {
+    let cursor: string | null = null;
+    while (true) {
+      let query = db.collection('photobooks')
+        .orderBy(FieldPath.documentId())
+        .select('name', 'clientName', 'galleryName', 'galleryId', 'jobId')
+        .limit(PHOTOBOOK_SEARCH_BACKFILL_BATCH_SIZE);
+      if (cursor) query = query.startAfter(cursor);
+      const page = await query.get();
+      if (page.docs.length === 0) break;
+
+      for (let offset = 0; offset < page.docs.length; offset += PHOTOBOOK_SEARCH_INDEX_WRITE_CONCURRENCY) {
+        const chunk = page.docs.slice(offset, offset + PHOTOBOOK_SEARCH_INDEX_WRITE_CONCURRENCY);
+        await Promise.all(chunk.map((doc: any) => indexPhotobookForSearch(db, doc.id)));
+      }
+      cursor = page.docs.at(-1)?.id || null;
+      if (page.docs.length < PHOTOBOOK_SEARCH_BACKFILL_BATCH_SIZE) break;
+    }
+    await stateRef.set({
+      version: PHOTOBOOK_SEARCH_INDEX_VERSION,
+      complete: true,
+      completedAt: new Date(),
+    });
+  })();
+
+  try {
+    await searchIndexBackfillPromise;
+  } finally {
+    searchIndexBackfillPromise = null;
+  }
+}
 
 export interface PhotobookStatusCounts {
   active: number;
@@ -163,26 +253,27 @@ export async function readPhotobookOperations(
     );
     const search = options.search?.trim().toLocaleLowerCase() || '';
     if (search) {
-      const matchesSearch = (data: any) =>
-        ['name', 'clientName', 'galleryName', 'galleryId', 'jobId']
-          .some(field => typeof data[field] === 'string' && data[field].toLocaleLowerCase().includes(search));
+      await ensurePhotobookSearchIndex(db);
+      const gram = Array.from(search).slice(0, 3).join('');
       const matches: any[] = [];
       let searchCount = 0;
       let scannedAfter = options.cursor || null;
       let finished = false;
 
       while (!finished) {
-        let query = db.collection('photobooks')
+        let query = db.collection(PHOTOBOOK_SEARCH_INDEX_COLLECTION)
+          .where('grams', 'array-contains', gram)
           .orderBy(FieldPath.documentId())
-          .select('name', 'clientName', 'galleryName', 'galleryId', 'jobId')
-          .limit(PHOTOBOOK_SEARCH_SCAN_BATCH_SIZE);
+          .limit(PHOTOBOOK_SEARCH_BACKFILL_BATCH_SIZE);
         if (scannedAfter) query = query.startAfter(scannedAfter);
         const snapshot = await query.get();
         if (snapshot.docs.length === 0) break;
 
         for (const doc of snapshot.docs) {
           scannedAfter = doc.id;
-          if (!matchesSearch(doc.data() || {})) continue;
+          const fields = doc.data()?.fields;
+          if (!Array.isArray(fields) || !fields.some((field: unknown) =>
+            typeof field === 'string' && field.includes(search))) continue;
           if (!options.cursor) searchCount += 1;
           if (matches.length < pageSize + 1) matches.push({ id: doc.id });
           if (options.cursor && matches.length > pageSize) {
@@ -190,7 +281,7 @@ export async function readPhotobookOperations(
             break;
           }
         }
-        if (snapshot.docs.length < PHOTOBOOK_SEARCH_SCAN_BATCH_SIZE) finished = true;
+        if (snapshot.docs.length < PHOTOBOOK_SEARCH_BACKFILL_BATCH_SIZE) finished = true;
       }
 
       hasMore = matches.length > pageSize;

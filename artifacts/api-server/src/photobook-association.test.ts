@@ -32,6 +32,11 @@ function clone<T>(value: T): T {
 function makeDocRef(collectionName: string, id: string) {
   return {
     id,
+    collectionName,
+    set: async (data: any) => {
+      h.state[collectionName] ||= {};
+      h.state[collectionName][id] = clone(data);
+    },
     update: async (patch: any) => {
       const value = h.state[collectionName]?.[id];
       if (!value) throw new Error('Document missing');
@@ -68,7 +73,17 @@ function makeCollection(
     },
     where: (field: string, operator: string, value: unknown) =>
       makeCollection(collectionName, [...filters, [field, operator, value]], options),
+    count: () => ({
+      get: async () => ({
+        data: () => ({
+          count: Object.values(h.state[collectionName] || {}).filter(data => filters.every(([field, operator, value]) =>
+            operator === '==' && (data as any)[field] === value,
+          )).length,
+        }),
+      }),
+    }),
     orderBy: () => makeCollection(collectionName, filters, { ...options, ordered: true }),
+    select: () => makeCollection(collectionName, filters, options),
     startAfter: (value: string) => makeCollection(collectionName, filters, { ...options, after: value }),
     limit: (value: number) => makeCollection(collectionName, filters, { ...options, limit: value }),
     get: async () => {
@@ -97,7 +112,17 @@ vi.mock('./firebase-admin.js', () => ({
     runTransaction: async (callback: any) => callback({
       get: (ref: any) => ref.get(),
       update: (ref: any, data: any) => ref.update(data),
+      set: (ref: any, data: any) => ref.set(data),
     }),
+    batch: () => {
+      const writes: Array<() => Promise<void>> = [];
+      return {
+        set: (ref: any, data: any) => { writes.push(() => ref.set(data)); },
+        update: (ref: any, data: any) => { writes.push(() => ref.update(data)); },
+        delete: (ref: any) => { writes.push(async () => { delete h.state[ref.collectionName][ref.id]; }); },
+        commit: async () => { for (const write of writes) await write(); },
+      };
+    },
   },
   storage: {
     bucket: () => ({
