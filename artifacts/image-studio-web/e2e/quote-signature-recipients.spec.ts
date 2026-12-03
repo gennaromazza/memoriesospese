@@ -84,8 +84,9 @@ async function writeFirestoreDocument(
   }
 }
 
-async function seedTemporaryQuote(): Promise<{
+async function seedTemporaryQuote(initialEmail = ""): Promise<{
   password: string;
+  idToken: string;
   quoteId: string;
   clientId: string;
   oldSnapshotEmail: string;
@@ -101,7 +102,7 @@ async function seedTemporaryQuote(): Promise<{
     writeFirestoreDocument(session.idToken, `clienti/${clientId}`, {
       nome: "Mario",
       cognome: "Test Firma",
-      email: "",
+      email: initialEmail,
       indirizzoFiscaleUguale: true,
       tags: [],
       sourceRefs: { bookingIds: [], orderIds: [], galleryIds: [] },
@@ -127,6 +128,16 @@ async function seedTemporaryQuote(): Promise<{
   ]);
 
   return { ...session, quoteId, clientId, oldSnapshotEmail };
+}
+
+async function signInAsAdmin(page: Page, password: string): Promise<void> {
+  await page.goto("/admin");
+  const cookieButton = page.getByRole("button", { name: "Solo Necessari" });
+  if (await cookieButton.isVisible().catch(() => false)) await cookieButton.click();
+  await page.getByLabel("Email").fill(adminEmail);
+  await page.getByRole("textbox", { name: "Password" }).fill(password);
+  await page.getByRole("button", { name: "Accedi" }).click();
+  await expect(page).toHaveURL(/\/admin\/dashboard(?:$|[?#])/);
 }
 
 async function blockExternalRequests(page: Page, localOrigin: string): Promise<void> {
@@ -164,14 +175,7 @@ test("corregge il recapito reale e conferma la firma solo al nuovo indirizzo", a
     });
   });
 
-  await page.goto("/admin");
-  const cookieButton = page.getByRole("button", { name: "Solo Necessari" });
-  if (await cookieButton.isVisible().catch(() => false)) await cookieButton.click();
-  await page.getByLabel("Email").fill(adminEmail);
-  await page.getByRole("textbox", { name: "Password" }).fill(password);
-  await page.getByRole("button", { name: "Accedi" }).click();
-  await expect(page).toHaveURL(/\/admin\/dashboard(?:$|[?#])/);
-
+  await signInAsAdmin(page, password);
   await page.goto("/quote-management-demo");
   await page.getByTestId(`button-select-quote-${quoteId}`).click();
   await page.getByTestId("button-manual-signature").click();
@@ -196,6 +200,92 @@ test("corregge il recapito reale e conferma la firma solo al nuovo indirizzo", a
 
   await expect.poll(() => submittedRecipients).toEqual([newEmail]);
   await expect(page.getByRole("dialog", { name: "Inserimento Firma Manuale" })).toBeHidden();
+});
+
+test("rifiuta destinatari diventati obsoleti e permette di riprovare con quelli aggiornati", async ({
+  page,
+  baseURL,
+}) => {
+  const tag = randomBytes(6).toString("hex");
+  const oldEmail = `prima-${tag}@example.test`;
+  const newEmail = `dopo-${tag}@example.test`;
+  const { password, idToken, quoteId, clientId } = await seedTemporaryQuote(oldEmail);
+  const localOrigin = new URL(baseURL!).origin;
+  const submittedRecipients: unknown[] = [];
+  let patchAttempts = 0;
+
+  await blockExternalRequests(page, localOrigin);
+  await page.route(`**/api/quotes/${quoteId}/signature/manual`, async (route) => {
+    submittedRecipients.push(route.request().postDataJSON()?.confirmedRecipientEmails);
+    patchAttempts += 1;
+
+    if (patchAttempts === 1) {
+      await route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: "Destinatari aggiornati",
+          message: "I recapiti sono cambiati. Controlla i destinatari aggiornati prima di confermare la firma.",
+          recipientReview: {
+            clients: [{
+              clientId,
+              name: "Mario Test Firma",
+              email: newEmail,
+              valid: true,
+              issue: null,
+            }],
+            recipientEmails: [newEmail],
+          },
+        }),
+      });
+      return;
+    }
+
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        success: true,
+        message: "Firma registrata",
+        emailStatus: "sent",
+        emailMessage: "Conferma intercettata dal test locale",
+      }),
+    });
+  });
+
+  await signInAsAdmin(page, password);
+  await page.goto("/quote-management-demo");
+  await page.getByTestId(`button-select-quote-${quoteId}`).click();
+  await page.getByTestId("button-manual-signature").click();
+  const signatureDialog = page.getByRole("dialog", { name: "Inserimento Firma Manuale" });
+  await expect(page.getByText(oldEmail, { exact: true })).toHaveCount(2);
+
+  await writeFirestoreDocument(idToken, `clienti/${clientId}`, {
+    nome: "Mario",
+    cognome: "Test Firma",
+    email: newEmail,
+    indirizzoFiscaleUguale: true,
+    tags: [],
+    sourceRefs: { bookingIds: [], orderIds: [], galleryIds: [] },
+    lifecycle: { status: "cliente_attivo" },
+  });
+
+  await page.getByLabel("Nome Firmante *").fill("Mario Test Firma");
+  await page.getByLabel("Data Firma *").fill("2026-12-02");
+  await signatureDialog.getByRole("button", { name: "Inserisci Firma" }).click();
+
+  await expect(
+    page.getByText("I recapiti sono cambiati. È stato aggiornato l’elenco: controllalo e conferma di nuovo.").first(),
+  ).toBeVisible();
+  await expect(signatureDialog).toBeVisible();
+  await expect(page.getByText(oldEmail, { exact: true })).toHaveCount(0);
+  await expect(page.getByText(newEmail, { exact: true })).toHaveCount(2);
+  await expect(signatureDialog.getByRole("button", { name: "Inserisci Firma" })).toBeEnabled();
+
+  await signatureDialog.getByRole("button", { name: "Inserisci Firma" }).click();
+
+  await expect.poll(() => submittedRecipients).toEqual([[oldEmail], [newEmail]]);
+  await expect(signatureDialog).toBeHidden();
 });
 
 test.afterEach(async () => {
