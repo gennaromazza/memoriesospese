@@ -111,6 +111,7 @@ async function sendPaymentReminder(
   h.docs.paymentSchedules.schedule1 = {
     quoteId: "quote1",
     payments: [{
+      stato: "atteso",
       dataScadenza: { toDate: () => new Date("2027-01-15T12:00:00Z") },
       importo: 100,
       descrizione: "Acconto",
@@ -317,6 +318,44 @@ describe("POST /api/quotes/quote-signed-notification — recipient resolution", 
 });
 
 describe("POST /api/quotes/payment-reminder — recipient resolution", () => {
+  it("does not prepare or send a reminder for an installment already marked as paid", async () => {
+    const { status, body } = await sendPaymentReminder(quote(), {
+      payments: [{
+        stato: "pagato",
+        dataScadenza: { toDate: () => new Date("2027-01-15T12:00:00Z") },
+        importo: 100,
+        importoPagato: 100,
+        descrizione: "Acconto",
+      }],
+    });
+
+    expect(status).toBe(200);
+    expect(body).toMatchObject({
+      success: true,
+      skipped: true,
+      reason: "payment_already_paid",
+    });
+    expect(h.sendGmailEmail).not.toHaveBeenCalled();
+  });
+
+  it("keeps sending reminders for installments that are still unpaid", async () => {
+    h.docs.clienti.client1 = { email: "unpaid@example.test" };
+
+    const { status, body } = await sendPaymentReminder(quote(), {
+      payments: [{
+        stato: "atteso",
+        dataScadenza: { toDate: () => new Date("2027-01-15T12:00:00Z") },
+        importo: 100,
+        descrizione: "Acconto",
+      }],
+    });
+
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(h.sendGmailEmail).toHaveBeenCalledOnce();
+    expect(h.sendGmailEmail.mock.calls[0][0]).toEqual(["unpaid@example.test"]);
+  });
+
   it("rejects unauthenticated callers without sending email", async () => {
     const { status } = await sendPaymentReminder(quote(), {}, { headers: { Authorization: "" } });
 

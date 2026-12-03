@@ -1770,6 +1770,15 @@ router.post("/payment-reminder", authorizePaymentReminder, async (req: Request, 
       });
     }
 
+    if (payment.stato === "pagato") {
+      return res.status(200).json({
+        success: true,
+        skipped: true,
+        reason: "payment_already_paid",
+        message: "Promemoria non inviato: il pagamento risulta già saldato",
+      });
+    }
+
     // Fetch quote per dati cliente ed evento
     // Note: quoteId non è ufficialmente nel tipo PaymentSchedule ma esiste in Firestore
     const scheduleQuoteId = (schedule as any).quoteId as string | undefined;
