@@ -5,6 +5,7 @@ import type { HttpHandlerResult } from "./http-types.js";
 
 import { Router, Response } from "express";
 import type { NamedParamsRequest as Request } from './http-types.js';
+import { timingSafeEqual } from "node:crypto";
 import { db, FieldValue } from "./firebase-admin.js";
 import { getAuth } from "firebase-admin/auth";
 import { adminPasskeyGate } from "./admin-security/admin-guard.js";
@@ -213,6 +214,21 @@ async function verifyAdminAuth(req: Request, res: Response, next: Function): Pro
       message: "Errore durante la verifica dell'autenticazione",
     });
   }
+}
+
+function hasTrustedPaymentReminderSchedulerToken(req: Request): boolean {
+  const expectedToken = process.env.PAYMENT_REMINDER_SCHEDULER_TOKEN;
+  const providedToken = req.headers["x-payment-reminder-scheduler-token"];
+  if (!expectedToken || typeof providedToken !== "string") return false;
+
+  const expected = Buffer.from(expectedToken);
+  const provided = Buffer.from(providedToken);
+  return expected.length === provided.length && timingSafeEqual(expected, provided);
+}
+
+function authorizePaymentReminder(req: Request, res: Response, next: Function) {
+  if (hasTrustedPaymentReminderSchedulerToken(req)) return next();
+  return verifyAdminAuth(req, res, next);
 }
 
 /**
@@ -1715,9 +1731,9 @@ router.post(
 /**
  * POST /api/quotes/payment-reminder
  * Invia promemoria pagamento in scadenza
- * PUBBLICO - chiamato manualmente dall'admin o da job schedulato
+ * Admin autenticato oppure scheduler con PAYMENT_REMINDER_SCHEDULER_TOKEN.
  */
-router.post("/payment-reminder", async (req: Request, res: Response) => {
+router.post("/payment-reminder", authorizePaymentReminder, async (req: Request, res: Response) => {
   try {
     const { paymentScheduleId, paymentIndex } = req.body;
 

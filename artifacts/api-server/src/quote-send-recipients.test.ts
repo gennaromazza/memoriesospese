@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
@@ -6,6 +6,7 @@ import type { Server } from "node:http";
 const h = vi.hoisted(() => ({
   docs: {} as Record<string, Record<string, any>>,
   sendGmailEmail: vi.fn(async (..._args: any[]) => ({ success: true })),
+  authEmail: "gennaro.mazzacane@gmail.com",
 }));
 
 vi.mock("./firebase-admin.js", () => ({
@@ -34,10 +35,10 @@ vi.mock("./firebase-admin.js", () => ({
 
 vi.mock("firebase-admin/auth", () => ({
   getAuth: vi.fn(() => ({
-    verifyIdToken: vi.fn(async () => ({
-      email: "gennaro.mazzacane@gmail.com",
-      uid: "admin-user",
-    })),
+    verifyIdToken: vi.fn(async (token: string) => {
+      if (token === "invalid-token") throw new Error("Invalid token");
+      return { email: h.authEmail, uid: "test-user" };
+    }),
   })),
 }));
 vi.mock("./admin-security/admin-guard.js", () => ({ adminPasskeyGate: vi.fn(async () => null) }));
@@ -74,6 +75,11 @@ afterAll(() => server?.close());
 beforeEach(() => {
   h.docs = { quotes: {}, clienti: {}, jobs: {}, paymentSchedules: {} };
   h.sendGmailEmail.mockClear();
+  h.authEmail = "gennaro.mazzacane@gmail.com";
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 async function sendQuote(quote: Record<string, any>) {
@@ -96,7 +102,11 @@ async function sendSignedNotification(quote: Record<string, any>) {
   return { status: response.status, body: await response.json() as any };
 }
 
-async function sendPaymentReminder(quoteData: Record<string, any>, overrides: Record<string, any> = {}) {
+async function sendPaymentReminder(
+  quoteData: Record<string, any>,
+  overrides: Record<string, any> = {},
+  options: { headers?: Record<string, string> } = {},
+) {
   h.docs.quotes.quote1 = quoteData;
   h.docs.paymentSchedules.schedule1 = {
     quoteId: "quote1",
@@ -109,7 +119,11 @@ async function sendPaymentReminder(quoteData: Record<string, any>, overrides: Re
   };
   const response = await fetch(`${baseUrl}/api/quotes/payment-reminder`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer admin-token",
+      ...options.headers,
+    },
     body: JSON.stringify({ paymentScheduleId: "schedule1", paymentIndex: 0 }),
   });
   return { status: response.status, body: await response.json() as any };
@@ -303,6 +317,48 @@ describe("POST /api/quotes/quote-signed-notification — recipient resolution", 
 });
 
 describe("POST /api/quotes/payment-reminder — recipient resolution", () => {
+  it("rejects unauthenticated callers without sending email", async () => {
+    const { status } = await sendPaymentReminder(quote(), {}, { headers: { Authorization: "" } });
+
+    expect(status).toBe(401);
+    expect(h.sendGmailEmail).not.toHaveBeenCalled();
+  });
+
+  it("rejects authenticated non-admin callers without sending email", async () => {
+    h.authEmail = "customer@example.test";
+    const { status } = await sendPaymentReminder(quote());
+
+    expect(status).toBe(403);
+    expect(h.sendGmailEmail).not.toHaveBeenCalled();
+  });
+
+  it("allows the trusted scheduler token without Firebase user authentication", async () => {
+    vi.stubEnv("PAYMENT_REMINDER_SCHEDULER_TOKEN", "scheduled-job-secret");
+    h.docs.clienti.client1 = { email: "scheduler@example.test" };
+    const { status } = await sendPaymentReminder(quote(), {}, {
+      headers: {
+        Authorization: "",
+        "x-payment-reminder-scheduler-token": "scheduled-job-secret",
+      },
+    });
+
+    expect(status).toBe(200);
+    expect(h.sendGmailEmail).toHaveBeenCalledOnce();
+  });
+
+  it("rejects an incorrect scheduler token without sending email", async () => {
+    vi.stubEnv("PAYMENT_REMINDER_SCHEDULER_TOKEN", "scheduled-job-secret");
+    const { status } = await sendPaymentReminder(quote(), {}, {
+      headers: {
+        Authorization: "",
+        "x-payment-reminder-scheduler-token": "incorrect-secret",
+      },
+    });
+
+    expect(status).toBe(401);
+    expect(h.sendGmailEmail).not.toHaveBeenCalled();
+  });
+
   it("sends to the client's current email instead of the old quote snapshot", async () => {
     h.docs.jobs.job1 = { clientiIds: ["client1"] };
     h.docs.clienti.client1 = { email: "Nuovo.Indirizzo@example.test" };
