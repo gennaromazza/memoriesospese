@@ -1,3 +1,6 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Photobook } from '@/lib/photobooks';
@@ -6,6 +9,11 @@ const mocks = vi.hoisted(() => ({
   books: [] as Photobook[],
   totalCount: 0,
   statusCounts: { active: 0, printQueue: 0, delivered: 0 },
+  pages: [] as Array<any>,
+  nextPage: null as any,
+  fetchNextPage: vi.fn(async () => {
+    if (mocks.nextPage) mocks.pages = [...mocks.pages, mocks.nextPage];
+  }),
 }));
 
 vi.mock('@tanstack/react-query', async (importOriginal) => {
@@ -14,7 +22,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
     ...actual,
     useInfiniteQuery: () => ({
       data: {
-        pages: [{
+        pages: mocks.pages.length ? mocks.pages : [{
           photobooks: mocks.books,
           totalCount: mocks.totalCount,
           statusCounts: mocks.statusCounts,
@@ -23,7 +31,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
       },
       hasNextPage: true,
       isFetchingNextPage: false,
-      fetchNextPage: vi.fn(),
+      fetchNextPage: mocks.fetchNextPage,
       refetch: vi.fn(),
       isLoading: false,
       isError: false,
@@ -95,5 +103,51 @@ describe('PhotobooksManager overview', () => {
     expect(linkedSection).not.toContain('card-photobook-standalone-book');
     expect(standaloneSection).toContain('card-photobook-standalone-book');
     expect(standaloneSection).not.toContain('card-photobook-linked-book');
+  });
+
+  it('keeps full-library totals while loaded counts include the next page', async () => {
+    const firstPageBooks = [
+      book('first-active-a'),
+      book('first-active-b'),
+      book('first-queue', { locked: true }),
+      book('first-delivered', { archived: true }),
+    ];
+    const secondPageBooks = [
+      book('second-active'),
+      book('second-queue', { locked: true }),
+      book('second-delivered', { archived: true }),
+    ];
+    const fullLibraryCounts = { active: 12, printQueue: 7, delivered: 5 };
+    mocks.pages = [{
+      photobooks: firstPageBooks,
+      totalCount: 24,
+      statusCounts: fullLibraryCounts,
+      nextCursor: 'second-page',
+    }];
+    mocks.nextPage = {
+      photobooks: secondPageBooks,
+      totalCount: 24,
+      statusCounts: fullLibraryCounts,
+      nextCursor: null,
+    };
+    mocks.fetchNextPage.mockClear();
+
+    const view = render(<PhotobooksManager />);
+    fireEvent.click(screen.getByRole('button', { name: 'Carica altri fotolibri' }));
+    await act(async () => { await Promise.resolve(); });
+    view.rerender(<PhotobooksManager />);
+
+    expect(mocks.fetchNextPage).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Risultati caricati: 7 · Fotolibri totali: 24')).toBeTruthy();
+
+    for (const [status, total, loaded] of [
+      ['active', '12', '3'],
+      ['print-queue', '07', '2'],
+      ['delivered', '05', '2'],
+    ]) {
+      const card = screen.getByTestId(`photobook-status-${status}`);
+      expect(within(card).getByTestId(`photobook-status-count-${status}`).textContent).toBe(total);
+      expect(card.querySelector('small')?.textContent).toBe(`Caricati: ${loaded}`);
+    }
   });
 });
