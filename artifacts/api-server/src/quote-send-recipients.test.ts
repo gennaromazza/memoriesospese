@@ -74,7 +74,8 @@ afterAll(() => server?.close());
 
 beforeEach(() => {
   h.docs = { quotes: {}, clienti: {}, jobs: {}, paymentSchedules: {} };
-  h.sendGmailEmail.mockClear();
+  h.sendGmailEmail.mockReset();
+  h.sendGmailEmail.mockResolvedValue({ success: true });
   h.authEmail = "gennaro.mazzacane@gmail.com";
 });
 
@@ -488,6 +489,7 @@ describe("PATCH /api/quotes/:id/signature/manual — recipient resolution", () =
 
     expect(status).toBe(200);
     expect(body.emailSent).toBe(true);
+    expect(body.emailStatus).toBe("sent");
     expect(h.sendGmailEmail.mock.calls[0][0]).toEqual([
       "nuovo.uno@example.test",
       "nuovo.due@example.test",
@@ -511,6 +513,7 @@ describe("PATCH /api/quotes/:id/signature/manual — recipient resolution", () =
 
     expect(status).toBe(200);
     expect(body.emailSent).toBe(true);
+    expect(body.emailStatus).toBe("sent");
     expect(h.sendGmailEmail).toHaveBeenCalledTimes(2);
     expect(h.sendGmailEmail.mock.calls[0][0]).toEqual(["shared@example.test"]);
     expect(h.sendGmailEmail.mock.calls[1][0]).toBe("studio@example.test");
@@ -531,6 +534,7 @@ describe("PATCH /api/quotes/:id/signature/manual — recipient resolution", () =
 
     expect(status).toBe(200);
     expect(body.emailSent).toBe(false);
+    expect(body.emailStatus).toBe("no_recipient");
     expect(h.sendGmailEmail).toHaveBeenCalledOnce();
     expect(h.sendGmailEmail.mock.calls[0][0]).toBe("studio@example.test");
   });
@@ -546,7 +550,24 @@ describe("PATCH /api/quotes/:id/signature/manual — recipient resolution", () =
 
     expect(status).toBe(200);
     expect(body.emailSent).toBe(false);
+    expect(body.emailStatus).toBe("no_recipient");
     expect(h.sendGmailEmail).toHaveBeenCalledOnce();
     expect(h.sendGmailEmail.mock.calls[0][0]).toBe("studio@example.test");
+  });
+
+  it("keeps the signature saved and reports when the confirmation provider fails", async () => {
+    h.docs.jobs.job1 = { clientiIds: ["client1"] };
+    h.docs.clienti.client1 = { email: "cliente@example.test" };
+    h.sendGmailEmail.mockRejectedValueOnce(new Error("Provider unavailable"));
+
+    const { status, body } = await recordManualSignature(quote());
+
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.emailSent).toBe(false);
+    expect(body.emailStatus).toBe("failed");
+    expect(body.emailMessage).toContain("Firma registrata");
+    expect(h.docs.quotes.quote1.status).toBe("firmato");
+    expect(h.docs.quotes.quote1.signature.clientName).toBe("Mario Rossi");
   });
 });

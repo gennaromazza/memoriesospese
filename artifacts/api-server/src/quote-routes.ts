@@ -2174,6 +2174,8 @@ router.patch(
 
       // 6. Invia email conferma (se richiesto)
       let emailSent = false;
+      let emailStatus: "sent" | "no_recipient" | "failed" | "not_requested" =
+        sendEmail ? "failed" : "not_requested";
       if (sendEmail) {
         try {
           // Fetch job e tutti i recapiti correnti dei clienti collegati.
@@ -2230,8 +2232,10 @@ router.patch(
             );
 
             emailSent = true;
+            emailStatus = "sent";
             console.log(`✅ Email conferma firma manuale inviata a ${recipientEmails.join(", ")}`);
           } else {
+            emailStatus = "no_recipient";
             console.log("⚠️ Nessuna email cliente trovata per invio conferma firma manuale");
           }
 
@@ -2273,6 +2277,7 @@ router.patch(
           }
         } catch (emailError) {
           console.error("⚠️ Errore invio email conferma firma manuale:", emailError);
+          emailStatus = "failed";
         }
       }
 
@@ -2288,6 +2293,13 @@ router.patch(
           insertedBy: adminEmail,
         },
         emailSent,
+        emailStatus,
+        emailMessage: {
+          sent: "Email di conferma inviata ai clienti.",
+          no_recipient: "Firma registrata, ma non ci sono indirizzi email validi dei clienti a cui inviare la conferma.",
+          failed: "Firma registrata, ma l'invio dell'email di conferma non è riuscito.",
+          not_requested: "Firma registrata senza inviare l'email di conferma.",
+        }[emailStatus],
       });
     } catch (error) {
       console.error("❌ Errore inserimento firma manuale:", error);

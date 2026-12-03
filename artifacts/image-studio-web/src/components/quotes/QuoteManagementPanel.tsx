@@ -154,9 +154,21 @@ export default function QuoteManagementPanel({ quote }: QuoteManagementPanelProp
     },
     onSuccess: (data) => {
       toast({
-        title: '✅ Firma inserita',
-        description: data.message
+        title: '✅ Firma registrata',
+        description: data.message || 'La firma è stata inserita nel preventivo.'
       });
+      if (data.emailStatus === 'sent') {
+        toast({
+          title: '✅ Conferma email inviata',
+          description: data.emailMessage || 'La conferma è stata inviata ai clienti.'
+        });
+      } else {
+        toast({
+          title: data.emailStatus === 'not_requested' ? 'ℹ️ Email non inviata' : '⚠️ Conferma email non inviata',
+          description: data.emailMessage || 'La firma è stata registrata, ma non è stato possibile confermare l’invio ai clienti.',
+          variant: data.emailStatus === 'not_requested' ? 'default' : 'destructive'
+        });
+      }
       setShowSignatureDialog(false);
       setSignatureData({ clientName: '', signedAt: '', reason: '' });
       queryClient.invalidateQueries({ queryKey: ['/api/quotes', quote.id] });
