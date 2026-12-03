@@ -49,6 +49,9 @@ import type { Quote, QuoteStatus } from '@shared/quotes-types';
 import { format } from 'date-fns';
 import { it } from 'date-fns/locale';
 import { getQuoteManualSignatureDateValue } from '@/lib/quote-portal-date';
+import type { Cliente, UpdateCliente } from '@shared/clienti-types';
+import { getClienteById, updateCliente } from '@/lib/clienti';
+import EditClienteModal from '@/components/jobs/EditClienteModal';
 
 interface QuoteManagementPanelProps {
   quote: Quote;
@@ -100,6 +103,7 @@ export default function QuoteManagementPanel({ quote }: QuoteManagementPanelProp
     signedAt: '',
     reason: ''
   });
+  const [editingRecipientId, setEditingRecipientId] = useState<string | null>(null);
 
   const signatureRecipientsQuery = useQuery<SignatureRecipientReview>({
     queryKey: ['/api/quotes', quote.id, 'signature-recipients'],
@@ -111,6 +115,33 @@ export default function QuoteManagementPanel({ quote }: QuoteManagementPanelProp
     staleTime: 0,
     refetchOnWindowFocus: false
   });
+
+  const editingRecipientQuery = useQuery<Cliente | null>({
+    queryKey: ['clienti', editingRecipientId],
+    queryFn: () => getClienteById(editingRecipientId!),
+    enabled: !!editingRecipientId
+  });
+
+  const saveSignatureRecipient = async (updates: UpdateCliente) => {
+    if (!editingRecipientId) throw new Error('Nessun cliente selezionato');
+    try {
+      await updateCliente(editingRecipientId, updates);
+      await queryClient.invalidateQueries({ queryKey: ['clienti', editingRecipientId] });
+      const refreshed = await signatureRecipientsQuery.refetch({ throwOnError: true });
+      if (!refreshed.data) throw new Error('Impossibile aggiornare i destinatari. Riprova prima di confermare.');
+      toast({
+        title: 'Cliente aggiornato',
+        description: 'I destinatari sono stati aggiornati con l’email salvata.'
+      });
+    } catch (error) {
+      toast({
+        title: 'Errore aggiornamento cliente',
+        description: error instanceof Error ? error.message : 'Impossibile salvare o aggiornare i destinatari.',
+        variant: 'destructive'
+      });
+      throw error;
+    }
+  };
 
   // Fetch audit log
   const { data: auditLog } = useQuery({
@@ -648,7 +679,7 @@ export default function QuoteManagementPanel({ quote }: QuoteManagementPanelProp
                             <span>{client.name}</span>
                             {client.valid ? (
                               <span className="text-muted-foreground">{client.email}</span>
-                            ) : (
+                            ) : <div className="flex flex-wrap items-center gap-2">
                               <span className="text-destructive">
                                 {client.issue === 'missing_record'
                                   ? 'Scheda cliente non trovata; email storiche non utilizzate'
@@ -656,7 +687,27 @@ export default function QuoteManagementPanel({ quote }: QuoteManagementPanelProp
                                     ? 'Email mancante'
                                     : `${client.email} · email non valida`}
                               </span>
-                            )}
+                              {client.issue === 'missing_record' ? (
+                                <a className="text-primary underline underline-offset-4"
+                                  href={quote.jobId
+                                    ? `/admin/jobs/${encodeURIComponent(quote.jobId)}`
+                                    : '/admin/clienti'}>
+                                  {quote.jobId
+                                    ? 'Apri il lavoro per collegare il cliente'
+                                    : 'Apri l’anagrafica clienti'}
+                                </a>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="link"
+                                  className="h-auto p-0"
+                                  onClick={() => setEditingRecipientId(client.clientId)}
+                                >
+                                  Apri scheda cliente
+                                </Button>
+                              )}
+                            </div>}
                           </li>
                         ))}
                       </ul>
@@ -664,6 +715,20 @@ export default function QuoteManagementPanel({ quote }: QuoteManagementPanelProp
                       <p className="text-sm text-muted-foreground">
                         Nessuna scheda cliente collegata; non verranno usati recapiti storici.
                       </p>
+                    )}
+                    {editingRecipientId && editingRecipientQuery.isFetching && (
+                      <p role="status" className="text-xs text-muted-foreground">Caricamento scheda cliente...</p>
+                    )}
+                    {editingRecipientId && editingRecipientQuery.isError && (
+                      <Alert variant="destructive">
+                        <AlertDescription className="flex items-center justify-between gap-2">
+                          <span>Non è stato possibile aprire la scheda cliente.</span>
+                          <Button type="button" size="sm" variant="outline"
+                            onClick={() => void editingRecipientQuery.refetch()}>
+                            Riprova
+                          </Button>
+                        </AlertDescription>
+                      </Alert>
                     )}
                   </div>
                 </div>
@@ -701,6 +766,15 @@ export default function QuoteManagementPanel({ quote }: QuoteManagementPanelProp
                   : 'Inserisci Firma'}
             </Button>
           </DialogFooter>
+          {editingRecipientQuery.data && (
+            <EditClienteModal
+              open={!!editingRecipientId}
+              onOpenChange={(open) => { if (!open) setEditingRecipientId(null); }}
+              cliente={editingRecipientQuery.data}
+              onSave={saveSignatureRecipient}
+              isPending={editingRecipientQuery.isFetching}
+            />
+          )}
         </DialogContent>
       </Dialog>
     </>
