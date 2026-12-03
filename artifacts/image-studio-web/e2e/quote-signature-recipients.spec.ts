@@ -130,6 +130,64 @@ async function seedTemporaryQuote(initialEmail = ""): Promise<{
   return { ...session, quoteId, clientId, oldSnapshotEmail };
 }
 
+async function seedTemporaryMultiClientQuote() {
+  await resetLocalEmulators();
+  const session = await createAuthenticatedAdmin();
+  const tag = randomBytes(6).toString("hex");
+  const quoteId = `e2e-signature-co-clients-${tag}`;
+  const jobId = `e2e-signature-co-job-${tag}`;
+  const clientIds = [
+    `e2e-signature-co-client-a-${tag}`,
+    `e2e-signature-co-client-b-${tag}`,
+    `e2e-signature-co-client-c-${tag}`,
+  ];
+  const sharedEmail = `conferma-${tag}@example.test`;
+  const invalidEmail = "indirizzo-non-valido";
+  const correctedEmail = `co-cliente-${tag}@example.test`;
+  const clients = [
+    { id: clientIds[0], nome: "Mario", cognome: "Principale", email: sharedEmail.toUpperCase() },
+    { id: clientIds[1], nome: "Lucia", cognome: "Duplicata", email: sharedEmail },
+    { id: clientIds[2], nome: "Anna", cognome: "Da correggere", email: invalidEmail },
+  ];
+
+  await Promise.all([
+    ...clients.map((client) =>
+      writeFirestoreDocument(session.idToken, `clienti/${client.id}`, {
+        nome: client.nome,
+        cognome: client.cognome,
+        email: client.email,
+        indirizzoFiscaleUguale: true,
+        tags: [],
+        sourceRefs: { bookingIds: [], orderIds: [], galleryIds: [] },
+        lifecycle: { status: "cliente_attivo" },
+      }),
+    ),
+    writeFirestoreDocument(session.idToken, `jobs/${jobId}`, {
+      clientiIds: [...clientIds, clientIds[0]],
+    }),
+    writeFirestoreDocument(session.idToken, `quotes/${quoteId}`, {
+      jobId,
+      clienteId: clientIds[0],
+      clientiInfo: clients.map(({ id, nome, cognome, email }) => ({
+        id,
+        nome,
+        cognome,
+        email,
+      })),
+      jobInfo: { nomeEvento: `Firma co-clienti ${tag}` },
+      status: "inviato",
+      type: "fisso",
+      products: [],
+      totalAfterDiscount: 0,
+      publicToken: `e2e-co-client-${tag}`,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }),
+  ]);
+
+  return { ...session, quoteId, sharedEmail, invalidEmail, correctedEmail };
+}
+
 async function signInAsAdmin(page: Page, password: string): Promise<void> {
   await page.goto("/admin");
   const cookieButton = page.getByRole("button", { name: "Solo Necessari" });
@@ -285,6 +343,69 @@ test("rifiuta destinatari diventati obsoleti e permette di riprovare con quelli 
   await signatureDialog.getByRole("button", { name: "Inserisci Firma" }).click();
 
   await expect.poll(() => submittedRecipients).toEqual([[oldEmail], [newEmail]]);
+  await expect(signatureDialog).toBeHidden();
+});
+
+test("firma con più co-clienti usa solo email valide, corrette e senza duplicati", async ({
+  page,
+  baseURL,
+}) => {
+  const {
+    password,
+    quoteId,
+    sharedEmail,
+    invalidEmail,
+    correctedEmail,
+  } = await seedTemporaryMultiClientQuote();
+  const localOrigin = new URL(baseURL!).origin;
+  let submittedRecipients: unknown;
+
+  await blockExternalRequests(page, localOrigin);
+  await page.route(`**/api/quotes/${quoteId}/signature/manual`, async (route) => {
+    submittedRecipients = route.request().postDataJSON()?.confirmedRecipientEmails;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        success: true,
+        message: "Firma registrata",
+        emailStatus: "sent",
+        emailMessage: "Conferma intercettata dal test locale",
+      }),
+    });
+  });
+
+  await signInAsAdmin(page, password);
+  await page.goto("/quote-management-demo");
+  await page.getByTestId(`button-select-quote-${quoteId}`).click();
+  await page.getByTestId("button-manual-signature").click();
+
+  const signatureDialog = page.getByRole("dialog", { name: "Inserimento Firma Manuale" });
+  const recipientList = signatureDialog
+    .getByText("Riceveranno l’email")
+    .locator("..")
+    .getByRole("list");
+  await expect(recipientList.getByRole("listitem")).toHaveCount(1);
+  await expect(recipientList.getByRole("listitem")).toHaveText([sharedEmail]);
+  await expect(signatureDialog.getByText(`${invalidEmail} · email non valida`)).toBeVisible();
+
+  await signatureDialog.getByRole("button", { name: "Apri scheda cliente" }).click();
+  const clientDialog = page.getByRole("dialog", { name: "Modifica Cliente" });
+  await expect(clientDialog.getByTestId("input-email")).toHaveValue(invalidEmail);
+  await clientDialog.getByTestId("input-email").fill(correctedEmail);
+  await clientDialog.getByTestId("button-submit").click();
+
+  await expect(clientDialog).toBeHidden();
+  await expect(recipientList.getByRole("listitem")).toHaveText([sharedEmail, correctedEmail]);
+  await expect(signatureDialog.getByText(`${invalidEmail} · email non valida`)).toHaveCount(0);
+
+  await page.getByLabel("Nome Firmante *").fill("Mario e i co-clienti");
+  await page.getByLabel("Data Firma *").fill("2026-12-02");
+  await signatureDialog.getByRole("button", { name: "Inserisci Firma" }).click();
+
+  await expect.poll(() => submittedRecipients).toEqual([sharedEmail, correctedEmail]);
+  expect(submittedRecipients).not.toContain(invalidEmail);
+  expect((submittedRecipients as string[]).length).toBe(2);
   await expect(signatureDialog).toBeHidden();
 });
 
