@@ -18,7 +18,15 @@ const fetch = jsonFetch<{
 // Database isolato: transazioni serializzate e scritture atomiche, nessun accesso Firebase.
 const h = vi.hoisted(() => ({ docs: new Map<string, Record<string, any>>(), queue: Promise.resolve(), beforeTransaction: null as (() => void) | null }));
 function ref(path: string) {
-  return { path, id: path.split('/').pop(), collection: (name: string) => collection(`${path}/${name}`), update: async (value: object) => update(path, value), get: async () => ({ id: path.split('/').pop(), ref: ref(path), exists: h.docs.has(path), data: () => structuredClone(h.docs.get(path)) }) };
+  const id = path.slice(path.lastIndexOf('/') + 1);
+  return {
+    path,
+    id,
+    collection: (name: string) => collection(`${path}/${name}`),
+    set: async (value: object) => { h.docs.set(path, structuredClone(value)); },
+    update: async (value: object) => update(path, value),
+    get: async () => ({ id, ref: ref(path), exists: h.docs.has(path), data: () => structuredClone(h.docs.get(path)) }),
+  };
 }
 function update(path: string, value: object) {
   const next = structuredClone(h.docs.get(path)!);
@@ -29,14 +37,42 @@ function update(path: string, value: object) {
   }
   h.docs.set(path, next);
 }
-function collection(path: string, filters: [string, unknown][] = []): any {
-  return { doc: (id: string = crypto.randomUUID()) => ref(`${path}/${id}`), limit: () => collection(path, filters), where: (field: string, _op: string, value: unknown) => collection(path, [...filters, [field, value]]), get: async () => {
-    const docs = await Promise.all([...h.docs].filter(([key, value]) => key.startsWith(`${path}/`) && key.split('/').length === path.split('/').length + 1 && filters.every(([field, expected]) => value[field] === expected)).map(([key]) => ref(key).get()));
-    return { docs, empty: docs.length === 0, size: docs.length };
-  } };
+function collection(
+  path: string,
+  filters: [string, string, unknown][] = [],
+  options: { limit?: number; after?: string } = {},
+): any {
+  const matchingPaths = () => [...h.docs].filter(([key, value]) =>
+    key.startsWith(`${path}/`) && key.split('/').length === path.split('/').length + 1
+    && filters.every(([field, operator, expected]) => operator === '=='
+      ? value[field] === expected
+      : operator === 'in' && Array.isArray(expected) && expected.includes(value[field])),
+  );
+  return {
+    doc: (id: string = crypto.randomUUID()) => ref(`${path}/${id}`),
+    limit: (limit: number) => collection(path, filters, { ...options, limit }),
+    orderBy: () => collection(path, filters, options),
+    startAfter: (cursor: string) => collection(path, filters, { ...options, after: cursor }),
+    select: () => collection(path, filters, options),
+    where: (field: string, operator: string, value: unknown) =>
+      collection(path, [...filters, [field, operator, value]], options),
+    count: () => ({
+      get: async () => ({ data: () => ({ count: matchingPaths().length }) }),
+    }),
+    get: async () => {
+      let docs = matchingPaths()
+        .map(([key]) => ref(key))
+        .sort((a, b) => a.id.localeCompare(b.id));
+      if (options.after) docs = docs.filter(doc => doc.id > options.after!);
+      if (options.limit) docs = docs.slice(0, options.limit);
+      const snapshots = await Promise.all(docs.map(doc => doc.get()));
+      return { docs: snapshots, empty: snapshots.length === 0, size: snapshots.length };
+    },
+  };
 }
 vi.mock('./firebase-admin.js', () => ({ db: {
   collection,
+  getAll: (...refs: Array<{ get: () => Promise<unknown> }>) => Promise.all(refs.map(document => document.get())),
   runTransaction: async (run: (tx: object) => Promise<unknown>) => {
     const previous = h.queue;
     let release!: () => void;

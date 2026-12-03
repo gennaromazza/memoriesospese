@@ -39,6 +39,7 @@ export const PHOTOBOOK_SEARCH_INDEX_COLLECTION = 'photobookSearchIndex';
 const PHOTOBOOK_SEARCH_INDEX_STATE_COLLECTION = 'photobookSearchIndexState';
 const PHOTOBOOK_SEARCH_INDEX_VERSION = 1;
 const PHOTOBOOK_SEARCH_BACKFILL_BATCH_SIZE = 250;
+const PHOTOBOOK_SEARCH_CANDIDATE_BATCH_SIZE = 250;
 const PHOTOBOOK_SEARCH_INDEX_WRITE_CONCURRENCY = 25;
 export const PHOTOBOOK_OPERATION_PAGE_SIZE = 50;
 const MAX_PHOTOBOOK_OPERATION_PAGE_SIZE = 100;
@@ -264,7 +265,7 @@ export async function readPhotobookOperations(
         let query = db.collection(PHOTOBOOK_SEARCH_INDEX_COLLECTION)
           .where('grams', 'array-contains', gram)
           .orderBy(FieldPath.documentId())
-          .limit(PHOTOBOOK_SEARCH_BACKFILL_BATCH_SIZE);
+          .limit(PHOTOBOOK_SEARCH_CANDIDATE_BATCH_SIZE);
         if (scannedAfter) query = query.startAfter(scannedAfter);
         const snapshot = await query.get();
         if (snapshot.docs.length === 0) break;
@@ -281,7 +282,7 @@ export async function readPhotobookOperations(
             break;
           }
         }
-        if (snapshot.docs.length < PHOTOBOOK_SEARCH_BACKFILL_BATCH_SIZE) finished = true;
+        if (snapshot.docs.length < PHOTOBOOK_SEARCH_CANDIDATE_BATCH_SIZE) finished = true;
       }
 
       hasMore = matches.length > pageSize;

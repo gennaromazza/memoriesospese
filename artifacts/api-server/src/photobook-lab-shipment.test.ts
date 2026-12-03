@@ -105,6 +105,16 @@ function makeCollection(
     },
     where: (field: string, operator: string, value: any) =>
       makeCollection(col, [...filters, [field, operator, value]], options),
+    count: () => ({
+      get: async () => ({
+        data: () => ({
+          count: Object.values(h.state[col] || {}).filter(data => filters.every(([field, operator, value]) =>
+            operator === '==' ? (data as any)[field] === value
+              : operator === 'in' && Array.isArray(value) && value.includes((data as any)[field]),
+          )).length,
+        }),
+      }),
+    }),
     orderBy: () => makeCollection(col, filters, { ...options, ordered: true }),
     startAfter: (value: string) => makeCollection(col, filters, { ...options, after: value }),
     limit: (value: number) => makeCollection(col, filters, { ...options, limit: value }),
@@ -133,6 +143,15 @@ vi.mock('./firebase-admin.js', () => ({
       update: (ref: any, patch: any) => ref.update(patch),
       set: (ref: any, data: any) => ref.set(data),
     }),
+    batch: () => {
+      const writes: Array<() => Promise<void>> = [];
+      return {
+        set: (ref: any, data: any) => { writes.push(() => ref.set(data)); },
+        update: (ref: any, patch: any) => { writes.push(() => ref.update(patch)); },
+        delete: (ref: any) => { writes.push(() => ref.delete()); },
+        commit: async () => { for (const write of writes) await write(); },
+      };
+    },
   },
   storage: {
     bucket: () => ({

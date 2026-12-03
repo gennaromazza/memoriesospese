@@ -443,6 +443,7 @@ describe('admin photobook list route pagination', () => {
     await ensurePhotobookSearchIndex(routeTestState.db);
     routeTestState.reads!.documents = 0;
     routeTestState.reads!.fullDocumentReads = 0;
+    routeTestState.reads!.fullDocumentReadsByCollection = {};
     routeTestState.reads!.aggregations = 0;
     routeTestState.reads!.queries = [];
 
@@ -535,6 +536,7 @@ describe('admin photobook list route pagination', () => {
     await ensurePhotobookSearchIndex(db);
     reads.documents = 0;
     reads.fullDocumentReads = 0;
+    reads.fullDocumentReadsByCollection = {};
     reads.aggregations = 0;
     reads.queries = [];
 
