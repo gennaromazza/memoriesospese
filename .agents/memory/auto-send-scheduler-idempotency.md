@@ -28,3 +28,11 @@ seguente il cliente riceve un secondo invio. È esattamente l'anti-pattern segna
 - `dateFrom` è solo un hint per il picker: l'endpoint `/v2/available-slots` riapplica
   comunque lead post-produzione + blocco giorno-dopo-all-day. Allinea comunque `dateFrom`
   a quelle regole per coerenza UX.
+
+## Promemoria pagamenti ricorrenti
+
+Per i promemoria rate automatici, mantenere una finestra settimanale: un claim transazionale prima dell'invio evita i duplicati concorrenti; se l'invio fallisce, ripristinare il claim così il tentativo successivo può ripartire. Dopo un esito incerto, privilegiare il non duplicare l'email anche se il retry può attendere la finestra successiva.
+
+**Why:** Il proprietario ha scelto di preferire la prevenzione dei doppi invii quando il provider potrebbe aver accettato il messaggio ma la risposta si perde.
+
+**How to apply:** Usare questa regola per i retry del promemoria schedulato, mantenendo il reinvio settimanale e lasciando separati gli invii manuali dell'amministratore.

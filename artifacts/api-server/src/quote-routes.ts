@@ -6,6 +6,7 @@ import type { HttpHandlerResult } from "./http-types.js";
 import { Router, Response } from "express";
 import type { NamedParamsRequest as Request } from './http-types.js';
 import { timingSafeEqual } from "node:crypto";
+import { Timestamp } from "firebase-admin/firestore";
 import { db, FieldValue } from "./firebase-admin.js";
 import { getAuth } from "firebase-admin/auth";
 import { adminPasskeyGate } from "./admin-security/admin-guard.js";
@@ -329,6 +330,103 @@ function hasTrustedPaymentReminderSchedulerToken(req: Request): boolean {
 function authorizePaymentReminder(req: Request, res: Response, next: Function) {
   if (hasTrustedPaymentReminderSchedulerToken(req)) return next();
   return verifyAdminAuth(req, res, next);
+}
+
+// Keep the same weekly resend interval as the payment-schedule reminder runner.
+const PAYMENT_REMINDER_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+
+function timestampToMillis(value: any): number | null {
+  if (!value) return null;
+  if (typeof value.toMillis === "function") return value.toMillis();
+  if (typeof value.toDate === "function") return value.toDate().getTime();
+  if (value instanceof Date) return value.getTime();
+  if (typeof value._seconds === "number") {
+    return value._seconds * 1000 + Math.floor((value._nanoseconds ?? 0) / 1_000_000);
+  }
+  const parsed = new Date(value).getTime();
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+type ScheduledPaymentReminderClaim =
+  | { claimed: true; claimAt: Timestamp; previousReminderSentAt: any }
+  | { claimed: false; reason: "schedule_missing" | "payment_missing" | "payment_already_paid" | "reminder_already_sent" };
+
+async function claimScheduledPaymentReminder(
+  scheduleId: string,
+  paymentIndex: number,
+  expectedPaymentId: string | undefined,
+): Promise<ScheduledPaymentReminderClaim> {
+  const scheduleRef = db.collection("paymentSchedules").doc(scheduleId);
+  const claimAt = Timestamp.now();
+
+  return db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(scheduleRef);
+    if (!snapshot.exists) return { claimed: false, reason: "schedule_missing" };
+
+    const scheduleData = snapshot.data();
+    const payments = scheduleData?.payments;
+    const payment = Array.isArray(payments) ? payments[paymentIndex] : undefined;
+    if (!payment || (expectedPaymentId && payment.id !== expectedPaymentId)) {
+      return { claimed: false, reason: "payment_missing" };
+    }
+    if (payment.stato === "pagato") {
+      return { claimed: false, reason: "payment_already_paid" };
+    }
+
+    const lastReminderAt = timestampToMillis(payment.reminderSentAt);
+    if (
+      lastReminderAt !== null &&
+      claimAt.toMillis() - lastReminderAt < PAYMENT_REMINDER_COOLDOWN_MS
+    ) {
+      return { claimed: false, reason: "reminder_already_sent" };
+    }
+
+    const previousReminderSentAt = payment.reminderSentAt;
+    const updatedPayments = payments.map((currentPayment: any, index: number) =>
+      index === paymentIndex
+        ? { ...currentPayment, reminderSentAt: claimAt }
+        : currentPayment,
+    );
+    transaction.update(scheduleRef, { payments: updatedPayments });
+    return { claimed: true, claimAt, previousReminderSentAt };
+  });
+}
+
+async function releaseScheduledPaymentReminderClaim(
+  scheduleId: string,
+  paymentIndex: number,
+  expectedPaymentId: string | undefined,
+  claimAt: Timestamp,
+  previousReminderSentAt: any,
+): Promise<void> {
+  const scheduleRef = db.collection("paymentSchedules").doc(scheduleId);
+
+  await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(scheduleRef);
+    if (!snapshot.exists) return;
+
+    const scheduleData = snapshot.data();
+    const payments = scheduleData?.payments;
+    const payment = Array.isArray(payments) ? payments[paymentIndex] : undefined;
+    if (
+      !payment ||
+      (expectedPaymentId && payment.id !== expectedPaymentId) ||
+      timestampToMillis(payment.reminderSentAt) !== claimAt.toMillis()
+    ) {
+      return;
+    }
+
+    const restoredPayment = { ...payment };
+    if (previousReminderSentAt === undefined) {
+      delete restoredPayment.reminderSentAt;
+    } else {
+      restoredPayment.reminderSentAt = previousReminderSentAt;
+    }
+    const updatedPayments = payments.map((currentPayment: any, index: number) =>
+      index === paymentIndex ? restoredPayment : currentPayment,
+    );
+    transaction.update(scheduleRef, { payments: updatedPayments });
+  });
 }
 
 /**
@@ -1957,8 +2055,51 @@ router.post("/payment-reminder", authorizePaymentReminder, async (req: Request, 
       ? `Pagamento Scaduto - ${quote.jobInfo?.nomeEvento || "Evento"}`
       : `Promemoria Pagamento - ${quote.jobInfo?.nomeEvento || "Evento"}`;
 
+    let scheduledClaim: Extract<ScheduledPaymentReminderClaim, { claimed: true }> | undefined;
+    if (hasTrustedPaymentReminderSchedulerToken(req)) {
+      const claim = await claimScheduledPaymentReminder(
+        paymentScheduleId,
+        Number(paymentIndex),
+        typeof payment.id === "string" ? payment.id : undefined,
+      );
+      if (!claim.claimed) {
+        return res.status(200).json({
+          success: true,
+          skipped: true,
+          reason: claim.reason,
+          message:
+            claim.reason === "reminder_already_sent"
+              ? "Promemoria già inviato di recente"
+              : claim.reason === "payment_already_paid"
+                ? "Promemoria non inviato: il pagamento risulta già saldato"
+                : "Promemoria non inviato: la scadenza è stata modificata",
+        });
+      }
+      scheduledClaim = claim;
+    }
+
     // Invia email a TUTTI i clienti
-    await sendGmailEmail(recipientEmails, subject, htmlContent);
+    try {
+      await sendGmailEmail(recipientEmails, subject, htmlContent);
+    } catch (sendError) {
+      if (scheduledClaim) {
+        try {
+          await releaseScheduledPaymentReminderClaim(
+            paymentScheduleId,
+            Number(paymentIndex),
+            typeof payment.id === "string" ? payment.id : undefined,
+            scheduledClaim.claimAt,
+            scheduledClaim.previousReminderSentAt,
+          );
+        } catch (releaseError) {
+          console.error(
+            "❌ Impossibile rilasciare il blocco del promemoria pagamento dopo l'errore di invio:",
+            releaseError,
+          );
+        }
+      }
+      throw sendError;
+    }
 
     console.log(
       `✅ Promemoria pagamento inviato a ${recipientEmails.join(", ")} per scadenzario ${paymentScheduleId}`,

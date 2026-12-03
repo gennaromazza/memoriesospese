@@ -7,12 +7,15 @@ const h = vi.hoisted(() => ({
   docs: {} as Record<string, Record<string, any>>,
   sendGmailEmail: vi.fn(async (..._args: any[]) => ({ success: true })),
   authEmail: "gennaro.mazzacane@gmail.com",
+  transactionTail: Promise.resolve(),
 }));
 
 vi.mock("./firebase-admin.js", () => ({
   db: {
     collection: (name: string) => ({
       doc: (id: string) => ({
+        collectionName: name,
+        id,
         get: async () => ({
           id,
           exists: !!h.docs[name]?.[id],
@@ -29,6 +32,22 @@ vi.mock("./firebase-admin.js", () => ({
       }),
       add: async () => ({ id: "audit-event" }),
     }),
+    runTransaction: async (callback: (transaction: any) => Promise<any>) => {
+      const previous = h.transactionTail;
+      let release!: () => void;
+      h.transactionTail = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await previous;
+      try {
+        return await callback({
+          get: (reference: any) => reference.get(),
+          update: (reference: any, patch: Record<string, unknown>) => reference.update(patch),
+        });
+      } finally {
+        release();
+      }
+    },
   },
   FieldValue: {},
 }));
@@ -77,6 +96,7 @@ beforeEach(() => {
   h.sendGmailEmail.mockReset();
   h.sendGmailEmail.mockResolvedValue({ success: true });
   h.authEmail = "gennaro.mazzacane@gmail.com";
+  h.transactionTail = Promise.resolve();
 });
 
 afterEach(() => {
@@ -109,9 +129,10 @@ async function sendPaymentReminder(
   options: { headers?: Record<string, string> } = {},
 ) {
   h.docs.quotes.quote1 = quoteData;
-  h.docs.paymentSchedules.schedule1 = {
+  h.docs.paymentSchedules.schedule1 ??= {
     quoteId: "quote1",
     payments: [{
+      id: "payment1",
       stato: "atteso",
       dataScadenza: { toDate: () => new Date("2027-01-15T12:00:00Z") },
       importo: 100,
@@ -369,6 +390,109 @@ describe("POST /api/quotes/payment-reminder — recipient resolution", () => {
     expect(body.success).toBe(true);
     expect(h.sendGmailEmail).toHaveBeenCalledOnce();
     expect(h.sendGmailEmail.mock.calls[0][0]).toEqual(["unpaid@example.test"]);
+  });
+
+  it("does not resend a scheduler reminder that already completed", async () => {
+    vi.stubEnv("PAYMENT_REMINDER_SCHEDULER_TOKEN", "scheduled-job-secret");
+    h.docs.clienti.client1 = { email: "scheduler@example.test" };
+    const schedulerOptions = {
+      headers: {
+        Authorization: "",
+        "x-payment-reminder-scheduler-token": "scheduled-job-secret",
+      },
+    };
+
+    const first = await sendPaymentReminder(quote(), {}, schedulerOptions);
+    const retry = await sendPaymentReminder(quote(), {}, schedulerOptions);
+
+    expect(first.status).toBe(200);
+    expect(retry.status).toBe(200);
+    expect(retry.body).toMatchObject({
+      success: true,
+      skipped: true,
+      reason: "reminder_already_sent",
+    });
+    expect(h.sendGmailEmail).toHaveBeenCalledOnce();
+    expect(h.docs.paymentSchedules.schedule1.payments[0].reminderSentAt).toBeTruthy();
+  });
+
+  it("allows the next scheduled reminder after the weekly cooldown", async () => {
+    vi.stubEnv("PAYMENT_REMINDER_SCHEDULER_TOKEN", "scheduled-job-secret");
+    h.docs.clienti.client1 = { email: "scheduler@example.test" };
+    h.docs.paymentSchedules.schedule1 = {
+      quoteId: "quote1",
+      payments: [{
+        id: "payment1",
+        stato: "atteso",
+        dataScadenza: { toDate: () => new Date("2027-01-15T12:00:00Z") },
+        importo: 100,
+        descrizione: "Acconto",
+        reminderSentAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000),
+      }],
+    };
+
+    const { status, body } = await sendPaymentReminder(quote(), {}, {
+      headers: {
+        Authorization: "",
+        "x-payment-reminder-scheduler-token": "scheduled-job-secret",
+      },
+    });
+
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(h.sendGmailEmail).toHaveBeenCalledOnce();
+  });
+
+  it("releases the scheduler marker after a failed send so a retry can deliver", async () => {
+    vi.stubEnv("PAYMENT_REMINDER_SCHEDULER_TOKEN", "scheduled-job-secret");
+    h.docs.clienti.client1 = { email: "scheduler@example.test" };
+    h.sendGmailEmail.mockRejectedValueOnce(new Error("Temporary provider failure"));
+    const schedulerOptions = {
+      headers: {
+        Authorization: "",
+        "x-payment-reminder-scheduler-token": "scheduled-job-secret",
+      },
+    };
+
+    const failed = await sendPaymentReminder(quote(), {}, schedulerOptions);
+    expect(failed.status).toBe(500);
+    expect(h.docs.paymentSchedules.schedule1.payments[0]).not.toHaveProperty("reminderSentAt");
+
+    const retry = await sendPaymentReminder(quote(), {}, schedulerOptions);
+
+    expect(retry.status).toBe(200);
+    expect(retry.body.success).toBe(true);
+    expect(h.sendGmailEmail).toHaveBeenCalledTimes(2);
+    expect(h.docs.paymentSchedules.schedule1.payments[0].reminderSentAt).toBeTruthy();
+  });
+
+  it("allows only one concurrent scheduler retry to claim and send", async () => {
+    vi.stubEnv("PAYMENT_REMINDER_SCHEDULER_TOKEN", "scheduled-job-secret");
+    h.docs.clienti.client1 = { email: "scheduler@example.test" };
+    let releaseEmail!: () => void;
+    const emailInFlight = new Promise<void>((resolve) => {
+      releaseEmail = resolve;
+    });
+    h.sendGmailEmail.mockImplementation(async () => {
+      await emailInFlight;
+      return { success: true };
+    });
+    const schedulerOptions = {
+      headers: {
+        Authorization: "",
+        "x-payment-reminder-scheduler-token": "scheduled-job-secret",
+      },
+    };
+
+    const firstRequest = sendPaymentReminder(quote(), {}, schedulerOptions);
+    const concurrentRetry = sendPaymentReminder(quote(), {}, schedulerOptions);
+    await vi.waitFor(() => expect(h.sendGmailEmail).toHaveBeenCalledOnce());
+    releaseEmail();
+    const responses = await Promise.all([firstRequest, concurrentRetry]);
+
+    expect(responses.every((response) => response.status === 200)).toBe(true);
+    expect(responses.filter((response) => response.body.skipped)).toHaveLength(1);
+    expect(h.sendGmailEmail).toHaveBeenCalledOnce();
   });
 
   it("rejects unauthenticated callers without sending email", async () => {
