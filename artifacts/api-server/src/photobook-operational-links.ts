@@ -35,6 +35,7 @@ export function resolvePhotobookLinks(book: any, gallery: any, shipments: any[])
 
 const IN_QUERY_BATCH_SIZE = 30;
 const DOCUMENT_READ_BATCH_SIZE = 250;
+const PHOTOBOOK_SEARCH_SCAN_BATCH_SIZE = 250;
 export const PHOTOBOOK_OPERATION_PAGE_SIZE = 50;
 const MAX_PHOTOBOOK_OPERATION_PAGE_SIZE = 100;
 
@@ -107,7 +108,7 @@ export function readPhotobookOperations(
 ): Promise<any[]>;
 export function readPhotobookOperations(
   db: any,
-  options?: { cursor?: string | null; pageSize?: number; jobId?: undefined },
+  options?: { cursor?: string | null; pageSize?: number; jobId?: undefined; search?: string },
 ): Promise<{
   photobooks: any[];
   nextCursor: string | null;
@@ -117,7 +118,7 @@ export function readPhotobookOperations(
 }>;
 export async function readPhotobookOperations(
   db: any,
-  options: { jobId?: string; cursor?: string | null; pageSize?: number } = {},
+  options: { jobId?: string; cursor?: string | null; pageSize?: number; search?: string } = {},
 ): Promise<any[] | {
   photobooks: any[];
   nextCursor: string | null;
@@ -160,23 +161,67 @@ export async function readPhotobookOperations(
       MAX_PHOTOBOOK_OPERATION_PAGE_SIZE,
       Math.max(1, Math.floor(options.pageSize || PHOTOBOOK_OPERATION_PAGE_SIZE)),
     );
-    // This is keyset pagination over document IDs, not a snapshot: inserts after
-    // the cursor may appear on later pages; inserts at/before it are not revisited.
-    let query = db.collection('photobooks')
-      .orderBy(FieldPath.documentId())
-      .limit(pageSize + 1);
-    if (options.cursor) query = query.startAfter(options.cursor);
-    const [snapshot, countSnapshot, statusCountResult] = await Promise.all([
-      query.get(),
-      options.cursor ? Promise.resolve(null) : db.collection('photobooks').count().get(),
-      options.cursor ? Promise.resolve(undefined) : readPhotobookStatusCounts(db),
-    ]);
-    if (countSnapshot) totalCount = countSnapshot.data().count;
-    statusCounts = statusCountResult;
-    hasMore = snapshot.docs.length > pageSize;
-    const page = snapshot.docs.slice(0, pageSize);
-    nextCursor = hasMore ? page.at(-1)?.id || null : null;
-    entries = page.map((doc: any) => ({ id: doc.id, ...doc.data() }));
+    const search = options.search?.trim().toLocaleLowerCase() || '';
+    if (search) {
+      const matchesSearch = (data: any) =>
+        ['name', 'clientName', 'galleryName', 'galleryId', 'jobId']
+          .some(field => typeof data[field] === 'string' && data[field].toLocaleLowerCase().includes(search));
+      const matches: any[] = [];
+      let searchCount = 0;
+      let scannedAfter = options.cursor || null;
+      let finished = false;
+
+      while (!finished) {
+        let query = db.collection('photobooks')
+          .orderBy(FieldPath.documentId())
+          .select('name', 'clientName', 'galleryName', 'galleryId', 'jobId')
+          .limit(PHOTOBOOK_SEARCH_SCAN_BATCH_SIZE);
+        if (scannedAfter) query = query.startAfter(scannedAfter);
+        const snapshot = await query.get();
+        if (snapshot.docs.length === 0) break;
+
+        for (const doc of snapshot.docs) {
+          scannedAfter = doc.id;
+          if (!matchesSearch(doc.data() || {})) continue;
+          if (!options.cursor) searchCount += 1;
+          if (matches.length < pageSize + 1) matches.push({ id: doc.id });
+          if (options.cursor && matches.length > pageSize) {
+            finished = true;
+            break;
+          }
+        }
+        if (snapshot.docs.length < PHOTOBOOK_SEARCH_SCAN_BATCH_SIZE) finished = true;
+      }
+
+      hasMore = matches.length > pageSize;
+      const page = matches.slice(0, pageSize);
+      nextCursor = hasMore ? page.at(-1)?.id || null : null;
+      entries = await readDocumentsByIds(db, 'photobooks', page.map(book => book.id));
+      const entriesById = new Map(entries.map((entry: any) => [entry.id, entry]));
+      entries = page.map(book => entriesById.get(book.id)).filter(Boolean);
+      if (!options.cursor) {
+        totalCount = searchCount;
+        statusCounts = await readPhotobookStatusCounts(db);
+      }
+    } else {
+      // This is keyset pagination over document IDs, not a snapshot: inserts after
+      // the cursor may appear on later pages; inserts at/before it are not revisited.
+      let query = db.collection('photobooks')
+        .orderBy(FieldPath.documentId())
+        .limit(pageSize + 1);
+      if (options.cursor) query = query.startAfter(options.cursor);
+      const [snapshot, countSnapshot, statusCountResult] = await Promise.all([
+        query.get(),
+        options.cursor ? Promise.resolve(null) : db.collection('photobooks').count().get(),
+        options.cursor ? Promise.resolve(undefined) : readPhotobookStatusCounts(db),
+      ]);
+      if (countSnapshot) totalCount = countSnapshot.data().count;
+      statusCounts = statusCountResult;
+      hasMore = snapshot.docs.length > pageSize;
+      const page = snapshot.docs.slice(0, pageSize);
+      nextCursor = hasMore ? page.at(-1)?.id || null : null;
+      entries = page.map((doc: any) => ({ id: doc.id, ...doc.data() }));
+    }
   }
 
   const bookIds = entries.map((book: any) => book.id);

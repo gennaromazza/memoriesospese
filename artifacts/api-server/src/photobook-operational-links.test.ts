@@ -5,7 +5,12 @@ import { resolvePhotobookLinks, readPhotobookOperations } from './photobook-oper
 
 const routeTestState = vi.hoisted(() => ({
   db: null as any,
-  reads: null as { documents: number; aggregations: number } | null,
+  reads: null as {
+    documents: number;
+    fullDocumentReads: number;
+    aggregations: number;
+    queries: Array<{ collection: string; count: number; selectedFields?: string[] }>;
+  } | null,
   email: 'gennaro.mazzacane@gmail.com',
 }));
 
@@ -72,7 +77,12 @@ describe('read-only operational links', () => {
 });
 
 function measuredDb(seed: Record<string, Record<string, any>>) {
-  const reads = { documents: 0, aggregations: 0, queries: [] as Array<{ collection: string; count: number }> };
+  const reads = {
+    documents: 0,
+    fullDocumentReads: 0,
+    aggregations: 0,
+    queries: [] as Array<{ collection: string; count: number; selectedFields?: string[] }>,
+  };
   const matchesFilters = (name: string, filters: Array<[string, string, unknown]>) =>
     Object.entries(seed[name] || {}).filter(([id, value]) => filters.every(([field, operator, expected]) =>
       operator === '==' ? value[field] === expected
@@ -81,6 +91,7 @@ function measuredDb(seed: Record<string, Record<string, any>>) {
     )).map(([id, value]) => ({ id, value }));
   const readDocument = (collection: string, id: string) => {
     reads.documents += 1;
+    reads.fullDocumentReads += 1;
     const value = seed[collection]?.[id];
     return { id, exists: value !== undefined, data: () => value && structuredClone(value) };
   };
@@ -89,6 +100,7 @@ function measuredDb(seed: Record<string, Record<string, any>>) {
     pageSize?: number;
     after?: string;
     orderBy?: boolean;
+    selectedFields?: string[];
   }): any => ({
     doc: (id: string) => ({ get: async () => readDocument(name, id) }),
     where: (field: string, operator: string, value: unknown) =>
@@ -100,6 +112,7 @@ function measuredDb(seed: Record<string, Record<string, any>>) {
       },
     }),
     orderBy: () => collectionRef(name, { ...state, orderBy: true }),
+    select: (...fields: string[]) => collectionRef(name, { ...state, selectedFields: fields }),
     limit: (value: number) => collectionRef(name, { ...state, pageSize: value }),
     startAfter: (value: string) => collectionRef(name, { ...state, after: value }),
     get: async () => {
@@ -109,8 +122,18 @@ function measuredDb(seed: Record<string, Record<string, any>>) {
       if (state.after) docs = docs.filter(doc => doc.id > state.after!);
       if (state.pageSize) docs = docs.slice(0, state.pageSize);
       reads.documents += docs.length;
-      reads.queries.push({ collection: name, count: docs.length });
-      return { docs };
+      reads.queries.push({ collection: name, count: docs.length, selectedFields: state.selectedFields });
+      return {
+        docs: docs.map(doc => ({
+          ...doc,
+          data: () => {
+            const value = doc.data();
+            return state.selectedFields
+              ? Object.fromEntries(state.selectedFields.filter(field => field in value).map(field => [field, value[field]]))
+              : value;
+          },
+        })),
+      };
     },
   });
   return {
@@ -272,9 +295,9 @@ describe('admin photobook list route pagination', () => {
     const { db, reads } = measuredDb({
       photobooks: {
         a: { name: 'Active A', locked: false, archived: false },
-        b: { name: 'Print queue A', locked: true, archived: false },
+        b: { name: 'Print queue A', clientName: 'Alice Rossi', locked: true, archived: false },
         c: { name: 'Delivered A', locked: true, archived: true },
-        d: { name: 'Active B', locked: false, archived: false },
+        d: { name: 'Battesimo Alice', clientName: 'Famiglia Rossi', locked: false, archived: false },
         e: { name: 'Delivered B', locked: false, archived: true },
         f: { name: 'Print queue B', locked: true, archived: false },
       },
@@ -329,5 +352,76 @@ describe('admin photobook list route pagination', () => {
     // First page uses one total count and four status aggregates. The next
     // page must not issue any additional global aggregation reads.
     expect(routeTestState.reads?.aggregations).toBe(5);
+  });
+
+  it('searches matching metadata across the library and paginates only matching books', async () => {
+    const firstResponse = await fetch(`${baseUrl}/api/photobooks?limit=1&search=alice`);
+    expect(firstResponse.status).toBe(200);
+    const firstPage = await firstResponse.json() as {
+      photobooks: Array<{ id: string }>;
+      nextCursor: string | null;
+      totalCount?: number;
+      hasMore: boolean;
+    };
+    expect(firstPage.photobooks.map(book => book.id)).toEqual(['b']);
+    expect(firstPage.totalCount).toBe(2);
+    expect(firstPage.hasMore).toBe(true);
+    expect(firstPage.nextCursor).toBe('b');
+    expect(routeTestState.reads?.queries).toContainEqual(expect.objectContaining({
+      collection: 'photobooks',
+      selectedFields: ['name', 'clientName', 'galleryName', 'galleryId', 'jobId'],
+    }));
+    expect(routeTestState.reads?.fullDocumentReads).toBe(1);
+
+    const secondResponse = await fetch(
+      `${baseUrl}/api/photobooks?limit=1&search=alice&cursor=${encodeURIComponent(firstPage.nextCursor!)}`,
+    );
+    expect(secondResponse.status).toBe(200);
+    const secondPage = await secondResponse.json() as {
+      photobooks: Array<{ id: string }>;
+      nextCursor: string | null;
+      totalCount?: number;
+      hasMore: boolean;
+    };
+    expect(secondPage.photobooks.map(book => book.id)).toEqual(['d']);
+    expect(secondPage.totalCount).toBeUndefined();
+    expect(secondPage.hasMore).toBe(false);
+    expect(secondPage.nextCursor).toBeNull();
+    expect(routeTestState.reads?.fullDocumentReads).toBe(2);
+  });
+
+  it('rejects oversized search text before scanning the library', async () => {
+    const response = await fetch(`${baseUrl}/api/photobooks?search=${'a'.repeat(121)}`);
+    expect(response.status).toBe(400);
+    expect(routeTestState.reads?.documents).toBe(0);
+  });
+
+  it('finds an album beyond the first 250-record scan batch without loading every full album', async () => {
+    const { db, reads } = measuredDb({
+      photobooks: {
+        ...Object.fromEntries(Array.from({ length: 300 }, (_, index) => [
+          `book-${String(index).padStart(3, '0')}`,
+          { name: `Album ${index}`, locked: false, archived: false },
+        ])),
+        'book-275': { name: 'Cerimonia Rara', locked: false, archived: false },
+      },
+      galleries: {},
+      labShipments: {},
+    });
+    routeTestState.db = db;
+    routeTestState.reads = reads;
+
+    const response = await fetch(`${baseUrl}/api/photobooks?limit=10&search=rara`);
+    expect(response.status).toBe(200);
+    const result = await response.json() as {
+      photobooks: Array<{ id: string }>;
+      totalCount?: number;
+      hasMore: boolean;
+    };
+    expect(result.photobooks.map(book => book.id)).toEqual(['book-275']);
+    expect(result.totalCount).toBe(1);
+    expect(result.hasMore).toBe(false);
+    expect(reads.fullDocumentReads).toBe(1);
+    expect(reads.queries.filter(query => query.selectedFields).reduce((total, query) => total + query.count, 0)).toBe(300);
   });
 });

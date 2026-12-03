@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   pages: [] as Array<any>,
   nextPage: null as any,
   jobBooks: [] as Photobook[],
+  queryKey: [] as unknown[],
   fetchNextPage: vi.fn(async () => {
     if (mocks.nextPage) mocks.pages = [...mocks.pages, mocks.nextPage];
   }),
@@ -21,22 +22,25 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-query')>();
   return {
     ...actual,
-    useInfiniteQuery: ({ enabled = true }: { enabled?: boolean } = {}) => ({
-      data: enabled ? {
-        pages: mocks.pages.length ? mocks.pages : [{
-          photobooks: mocks.books,
-          totalCount: mocks.totalCount,
-          statusCounts: mocks.statusCounts,
-          nextCursor: 'next-page',
-        }],
-      } : undefined,
-      hasNextPage: true,
-      isFetchingNextPage: false,
-      fetchNextPage: mocks.fetchNextPage,
-      refetch: vi.fn(),
-      isLoading: false,
-      isError: false,
-    }),
+    useInfiniteQuery: ({ enabled = true, queryKey }: { enabled?: boolean; queryKey?: unknown[] } = {}) => {
+      mocks.queryKey = queryKey || [];
+      return {
+        data: enabled ? {
+          pages: mocks.pages.length ? mocks.pages : [{
+            photobooks: mocks.books,
+            totalCount: mocks.totalCount,
+            statusCounts: mocks.statusCounts,
+            nextCursor: 'next-page',
+          }],
+        } : undefined,
+        hasNextPage: true,
+        isFetchingNextPage: false,
+        fetchNextPage: mocks.fetchNextPage,
+        refetch: vi.fn(),
+        isLoading: false,
+        isError: false,
+      };
+    },
     useQuery: ({ queryKey }: { queryKey: unknown[] }) => ({
       data: queryKey[0] === '/api/photobooks/requests'
         ? []
@@ -67,7 +71,10 @@ vi.mock('./PhotobooksManager.css', () => ({}));
 
 import PhotobooksManager from './PhotobooksManager';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 function book(
   id: string,
@@ -174,5 +181,25 @@ describe('PhotobooksManager overview', () => {
     expect(screen.getByTestId('photobook-status-count-active').textContent).toBe('01');
     expect(screen.getByTestId('photobook-approved-loaded').querySelector('small')?.textContent).toBe('Nel lavoro');
     expect(screen.getByTestId('photobook-link-warnings-loaded').querySelector('small')?.textContent).toBe('Nel lavoro');
+  });
+
+  it('sends a debounced server search without automatically loading every matching page', async () => {
+    mocks.pages = [];
+    mocks.books = [book('alice-book', { clientName: 'Alice Rossi' })];
+    mocks.totalCount = 3;
+    mocks.nextPage = null;
+    mocks.fetchNextPage.mockClear();
+    vi.useFakeTimers();
+
+    render(<PhotobooksManager />);
+    fireEvent.change(screen.getByLabelText('Cerca fotolibri'), { target: { value: 'Alice' } });
+    expect(mocks.queryKey).toEqual(['/api/photobooks', '']);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+
+    expect(mocks.queryKey).toEqual(['/api/photobooks', 'Alice']);
+    expect(mocks.fetchNextPage).not.toHaveBeenCalled();
+    expect(screen.getByTestId('photobook-result-count').textContent)
+      .toBe('Risultati caricati: 1 · Corrispondenze: 3');
   });
 });

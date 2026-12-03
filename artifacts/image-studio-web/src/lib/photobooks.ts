@@ -40,7 +40,7 @@ async function json<T>(res: Response): Promise<T> {
 
 // ---------- Admin ----------
 
-export async function listPhotobookPage(cursor?: string | null): Promise<{
+export async function listPhotobookPage(cursor?: string | null, search = ''): Promise<{
   photobooks: Photobook[];
   nextCursor: string | null;
   hasMore: boolean;
@@ -49,6 +49,7 @@ export async function listPhotobookPage(cursor?: string | null): Promise<{
 }> {
   const params = new URLSearchParams({ limit: '50' });
   if (cursor) params.set('cursor', cursor);
+  if (search.trim()) params.set('search', search.trim());
   const res = await apiRequest('GET', `/api/photobooks?${params.toString()}`);
   return json(res);
 }

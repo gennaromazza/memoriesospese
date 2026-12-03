@@ -926,7 +926,9 @@ router.get('/', async (req: Request, res: Response) => {
   try {
     const pageSize = Number(req.query.limit) || undefined;
     const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
-    const result = await readPhotobookOperations(db, { pageSize, cursor });
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    if (search.length > 120) return res.status(400).json({ error: 'La ricerca è troppo lunga' });
+    const result = await readPhotobookOperations(db, { pageSize, cursor, search });
     const entries = result.photobooks;
     const books = entries
       .map((e: any) => serializeBook(e.id, e))

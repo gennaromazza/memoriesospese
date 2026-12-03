@@ -170,6 +170,7 @@ export default function PhotobooksManager({
   const [associationMismatchConfirmed, setAssociationMismatchConfirmed] = useState(false);
   const [gallerySearch, setGallerySearch] = useState('');
   const [bookSearch, setBookSearch] = useState('');
+  const [debouncedBookSearch, setDebouncedBookSearch] = useState('');
   const [bookFilter, setBookFilter] = useState<'all' | 'attention' | 'approved' | 'associations'>('all');
   const [archiveSearchDismissed, setArchiveSearchDismissed] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Photobook | null>(null);
@@ -190,9 +191,15 @@ export default function PhotobooksManager({
   const [associateId, setAssociateId] = useState('');
   const [confirmAssociation, setConfirmAssociation] = useState(false);
 
+  useEffect(() => {
+    const timeout = setTimeout(() => setDebouncedBookSearch(bookSearch.trim()), 300);
+    return () => clearTimeout(timeout);
+  }, [bookSearch]);
+
+  const serverBookSearch = jobId ? '' : debouncedBookSearch;
   const generalBooksQuery = useInfiniteQuery({
-    queryKey: ['/api/photobooks'],
-    queryFn: ({ pageParam }) => listPhotobookPage(pageParam),
+    queryKey: ['/api/photobooks', serverBookSearch],
+    queryFn: ({ pageParam }) => listPhotobookPage(pageParam, serverBookSearch),
     initialPageParam: null as string | null,
     getNextPageParam: lastPage => lastPage.nextCursor ?? undefined,
     enabled: !jobId || associateOpen,
@@ -245,7 +252,7 @@ export default function PhotobooksManager({
     generalBooksQuery.fetchNextPage,
   ]);
   const completeGeneralResultsRequested = !jobId && (
-    !!bookSearch.trim() || bookFilter !== 'all' || showArchived || showDelivered
+    bookFilter !== 'all' || showArchived || showDelivered
   );
   useEffect(() => {
     if (completeGeneralResultsRequested && generalBooksQuery.hasNextPage && !generalBooksQuery.isFetchingNextPage) {
@@ -530,7 +537,7 @@ export default function PhotobooksManager({
     visibleArchivedLinkedBooks,
     visibleArchivedStandaloneBooks,
     hasArchivedSearchMatches,
-  } = filterPhotobookSections(books, bookSearch, bookFilter, pendingByBook);
+  } = filterPhotobookSections(books, jobId ? bookSearch : debouncedBookSearch, bookFilter, pendingByBook);
   const loadedStatusCounts: PhotobookStatusCounts = {
     active: activeBooks.length,
     printQueue: archivedBooks.length,
@@ -812,6 +819,7 @@ export default function PhotobooksManager({
               }}
               placeholder="Cerca album, cliente o galleria"
               aria-label="Cerca fotolibri"
+              maxLength={120}
             />
             {bookSearch && <button type="button" onClick={() => { setBookSearch(''); setArchiveSearchDismissed(false); }} aria-label="Cancella ricerca"><X className="h-4 w-4" /></button>}
           </label>
@@ -836,8 +844,11 @@ export default function PhotobooksManager({
 
       {!jobId && totalPhotobookCount !== undefined && (
         <p className="text-center text-xs text-muted-foreground" data-testid="photobook-result-count" aria-live="polite">
-          Risultati caricati: {allBooks.length} · Fotolibri totali: {totalPhotobookCount}
+          Risultati caricati: {allBooks.length} · {serverBookSearch ? 'Corrispondenze' : 'Fotolibri totali'}: {totalPhotobookCount}
         </p>
+      )}
+      {!jobId && bookSearch.trim() !== debouncedBookSearch && (
+        <p className="text-center text-xs text-muted-foreground" role="status">Aggiornamento ricerca…</p>
       )}
 
       {isLoading ? (
@@ -845,13 +856,17 @@ export default function PhotobooksManager({
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
       ) : books.length === 0 ? (
-        <div className="pb-empty"><BookImage className="h-8 w-8" /><strong>Nessun fotolibro ancora creato.</strong><span>Usa “Nuovo fotolibro” per iniziare.</span></div>
+        <div className="pb-empty">
+          <BookImage className="h-8 w-8" />
+          <strong>{serverBookSearch ? 'Nessun fotolibro trovato.' : 'Nessun fotolibro ancora creato.'}</strong>
+          <span>{serverBookSearch ? 'Prova con un altro nome, cliente o galleria.' : 'Usa “Nuovo fotolibro” per iniziare.'}</span>
+        </div>
       ) : (
         <div className="pb-page-content">
           {!jobId && generalBooksQuery.hasNextPage && (
             <p className="text-center text-xs text-muted-foreground">
               {completeGeneralResultsRequested
-                ? 'Caricamento degli altri fotolibri per completare la ricerca e i filtri…'
+                ? 'Caricamento degli altri fotolibri per completare i filtri…'
                 : `Caricati ${allBooks.length} fotolibri; caricane altri per estendere la lista.`}
             </p>
           )}
