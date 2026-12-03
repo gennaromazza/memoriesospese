@@ -1,5 +1,45 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import express from 'express';
+import type { AddressInfo } from 'node:net';
 import { resolvePhotobookLinks, readPhotobookOperations } from './photobook-operational-links.js';
+
+const routeTestState = vi.hoisted(() => ({
+  db: null as any,
+  reads: null as { documents: number; aggregations: number } | null,
+  email: 'gennaro.mazzacane@gmail.com',
+}));
+
+vi.mock('./firebase-admin.js', () => ({
+  db: {
+    collection: (...args: any[]) => routeTestState.db.collection(...args),
+    getAll: (...args: any[]) => routeTestState.db.getAll(...args),
+  },
+  storage: { bucket: () => ({ name: 'test-bucket' }) },
+  FieldValue: { serverTimestamp: () => new Date() },
+}));
+vi.mock('./google-drive.js', () => ({
+  findOrCreateLabParentFolder: vi.fn(),
+  createShipmentFolder: vi.fn(),
+  uploadStreamToDriveFolder: vi.fn(),
+  deleteDriveFile: vi.fn(),
+}));
+vi.mock('./email-routes.js', () => ({
+  authenticateFirebase: (req: any, _res: unknown, next: () => void) => {
+    req.user = { email: routeTestState.email };
+    next();
+  },
+  sendGmailEmail: vi.fn(),
+  getSiteBaseUrl: vi.fn(() => 'https://example.test'),
+}));
+vi.mock('./photobook-gallery.js', () => ({
+  loadGalleryPhotoDocs: vi.fn(),
+  listGalleryPhotosPublic: vi.fn(),
+  loadGalleryChapters: vi.fn(),
+}));
+vi.mock('./lab-shipment-instructions.js', () => ({
+  refreshLabShipmentInstructions: vi.fn(),
+}));
+import photobookRoutes from './photobook-routes.js';
 
 describe('read-only operational links', () => {
   it('resolves a gallery-only legacy association and a reverse shipment link without mutation', () => {
@@ -221,5 +261,73 @@ describe('readPhotobookOperations targeted reads', () => {
     const third = await readPhotobookOperations(db, { pageSize: 2, cursor: second.nextCursor });
     expect(third.photobooks.map(book => book.id)).toEqual(['e']);
     expect(third.hasMore).toBe(false);
+  });
+});
+
+describe('admin photobook list route pagination', () => {
+  let server: ReturnType<ReturnType<typeof express>['listen']>;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    const { db, reads } = measuredDb({
+      photobooks: {
+        a: { name: 'Active A', locked: false, archived: false },
+        b: { name: 'Print queue A', locked: true, archived: false },
+        c: { name: 'Delivered A', locked: true, archived: true },
+        d: { name: 'Active B', locked: false, archived: false },
+        e: { name: 'Delivered B', locked: false, archived: true },
+        f: { name: 'Print queue B', locked: true, archived: false },
+      },
+      galleries: {},
+      labShipments: {},
+    });
+    routeTestState.db = db;
+    routeTestState.reads = reads;
+    routeTestState.email = 'gennaro.mazzacane@gmail.com';
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/photobooks', photobookRoutes);
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => resolve());
+    });
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterEach(async () => {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  });
+
+  it('returns all status totals on the first page and skips global counts on later pages', async () => {
+    const firstResponse = await fetch(`${baseUrl}/api/photobooks?limit=2`);
+    expect(firstResponse.status).toBe(200);
+    const firstPage = await firstResponse.json() as {
+      photobooks: unknown[];
+      totalCount?: number;
+      statusCounts?: { active: number; printQueue: number; delivered: number };
+      nextCursor: string | null;
+    };
+    expect(firstPage.photobooks).toHaveLength(2);
+    expect(firstPage.totalCount).toBe(6);
+    expect(firstPage.statusCounts).toEqual({ active: 2, printQueue: 2, delivered: 2 });
+
+    expect(routeTestState.reads?.aggregations).toBe(5);
+    const nextResponse = await fetch(
+      `${baseUrl}/api/photobooks?limit=2&cursor=${encodeURIComponent(firstPage.nextCursor!)}`,
+    );
+    expect(nextResponse.status).toBe(200);
+    const nextPage = await nextResponse.json() as {
+      photobooks: unknown[];
+      totalCount?: number;
+      statusCounts?: { active: number; printQueue: number; delivered: number };
+    };
+    expect(nextPage.photobooks).toHaveLength(2);
+    expect(nextPage.totalCount).toBeUndefined();
+    expect(nextPage.statusCounts).toBeUndefined();
+    // First page uses one total count and four status aggregates. The next
+    // page must not issue any additional global aggregation reads.
+    expect(routeTestState.reads?.aggregations).toBe(5);
   });
 });
