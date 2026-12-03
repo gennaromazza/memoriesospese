@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Photobook } from '@/lib/photobooks';
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   statusCounts: { active: 0, printQueue: 0, delivered: 0 },
   pages: [] as Array<any>,
   nextPage: null as any,
+  jobBooks: [] as Photobook[],
   fetchNextPage: vi.fn(async () => {
     if (mocks.nextPage) mocks.pages = [...mocks.pages, mocks.nextPage];
   }),
@@ -20,15 +21,15 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-query')>();
   return {
     ...actual,
-    useInfiniteQuery: () => ({
-      data: {
+    useInfiniteQuery: ({ enabled = true }: { enabled?: boolean } = {}) => ({
+      data: enabled ? {
         pages: mocks.pages.length ? mocks.pages : [{
           photobooks: mocks.books,
           totalCount: mocks.totalCount,
           statusCounts: mocks.statusCounts,
           nextCursor: 'next-page',
         }],
-      },
+      } : undefined,
       hasNextPage: true,
       isFetchingNextPage: false,
       fetchNextPage: mocks.fetchNextPage,
@@ -37,7 +38,9 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
       isError: false,
     }),
     useQuery: ({ queryKey }: { queryKey: unknown[] }) => ({
-      data: queryKey[0] === '/api/photobooks/requests' ? [] : [],
+      data: queryKey[0] === '/api/photobooks/requests'
+        ? []
+        : queryKey.includes('mockup-jobs') ? mocks.jobBooks : [],
       isLoading: false,
       isError: false,
       refetch: vi.fn(),
@@ -63,6 +66,8 @@ vi.mock('@/components/jobs/operativo/LabSendFeedback', () => ({ default: () => n
 vi.mock('./PhotobooksManager.css', () => ({}));
 
 import PhotobooksManager from './PhotobooksManager';
+
+afterEach(() => cleanup());
 
 function book(
   id: string,
@@ -93,6 +98,7 @@ describe('PhotobooksManager overview', () => {
     const html = renderToStaticMarkup(<PhotobooksManager />);
 
     expect(html).toContain('Risultati caricati: 4 · Fotolibri totali: 24');
+    expect(html).toContain('Stati e richieste sull’archivio; approvati e avvisi sugli album caricati.');
     expect(html).toMatch(/data-testid="photobook-status-active"><span>ALBUM ATTIVI<\/span><strong data-testid="photobook-status-count-active">12<\/strong><small>Caricati: 2<\/small>/);
     expect(html).toMatch(/data-testid="photobook-status-print-queue"><span>CODA DI STAMPA<\/span><strong data-testid="photobook-status-count-print-queue">07<\/strong><small>Caricati: 1<\/small>/);
     expect(html).toMatch(/data-testid="photobook-status-delivered"><span>CONSEGNATI<\/span><strong data-testid="photobook-status-count-delivered">05<\/strong><small>Caricati: 1<\/small>/);
@@ -107,14 +113,14 @@ describe('PhotobooksManager overview', () => {
 
   it('keeps full-library totals while loaded counts include the next page', async () => {
     const firstPageBooks = [
-      book('first-active-a'),
+      book('first-active-a', { approval: { version: 1 } as any }),
       book('first-active-b'),
-      book('first-queue', { locked: true }),
+      book('first-queue', { locked: true, associationWarnings: ['Collegamento da verificare'] } as any),
       book('first-delivered', { archived: true }),
     ];
     const secondPageBooks = [
-      book('second-active'),
-      book('second-queue', { locked: true }),
+      book('second-active', { approval: { version: 1 } as any }),
+      book('second-queue', { locked: true, associationWarnings: ['Avviso 1', 'Avviso 2'] } as any),
       book('second-delivered', { archived: true }),
     ];
     const fullLibraryCounts = { active: 12, printQueue: 7, delivered: 5 };
@@ -149,5 +155,24 @@ describe('PhotobooksManager overview', () => {
       expect(within(card).getByTestId(`photobook-status-count-${status}`).textContent).toBe(total);
       expect(card.querySelector('small')?.textContent).toBe(`Caricati: ${loaded}`);
     }
+    expect(within(screen.getByTestId('photobook-approved-loaded')).getByText('02')).toBeTruthy();
+    expect(screen.getByTestId('photobook-approved-loaded').querySelector('small')?.textContent)
+      .toBe('Tra gli album caricati');
+    expect(within(screen.getByTestId('photobook-link-warnings-loaded')).getByText('03')).toBeTruthy();
+    expect(screen.getByTestId('photobook-link-warnings-loaded').querySelector('small')?.textContent)
+      .toBe('Tra gli album caricati');
+  });
+
+  it('labels the job-scoped overview as a total for that job', () => {
+    mocks.jobBooks = [
+      book('job-book', { approval: { version: 1 } as any, associationWarnings: ['Verifica lavoro'] } as any),
+    ];
+
+    render(<PhotobooksManager jobId="job-1" />);
+
+    expect(screen.getByText('Conteggi degli album e delle richieste di questo lavoro.')).toBeTruthy();
+    expect(screen.getByTestId('photobook-status-count-active').textContent).toBe('01');
+    expect(screen.getByTestId('photobook-approved-loaded').querySelector('small')?.textContent).toBe('Nel lavoro');
+    expect(screen.getByTestId('photobook-link-warnings-loaded').querySelector('small')?.textContent).toBe('Nel lavoro');
   });
 });

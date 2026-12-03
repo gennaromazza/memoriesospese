@@ -749,7 +749,9 @@ export default function PhotobooksManager({
       <section className="pb-overview" aria-label="Riepilogo fotolibri">
         <div className="pb-overview-intro">
           <span className="pb-overview-icon"><BookImage className="h-5 w-5" /></span>
-          <div><strong>Riepilogo della lavorazione</strong><p>Totali complessivi; album già caricati indicati sotto.</p></div>
+          <div><strong>Riepilogo della lavorazione</strong><p>{jobId
+            ? 'Conteggi degli album e delle richieste di questo lavoro.'
+            : 'Stati e richieste sull’archivio; approvati e avvisi sugli album caricati.'}</p></div>
         </div>
         <div className="pb-overview-stat" data-testid="photobook-status-active">
           <span>ALBUM ATTIVI</span>
@@ -767,8 +769,16 @@ export default function PhotobooksManager({
           <small>Caricati: {loadedStatusCounts.delivered}</small>
         </div>
         <div className="pb-overview-stat"><span>RICHIESTE APERTE</span><strong className={totalPending ? 'is-warm' : ''}>{totalPending.toString().padStart(2, '0')}</strong></div>
-        <div className="pb-overview-stat"><span>APPROVATI</span><strong>{approvedCount.toString().padStart(2, '0')}</strong></div>
-        <div className="pb-overview-stat"><span>AVVISI COLLEGAMENTO</span><strong className={associationWarningCount ? 'is-warm' : ''}>{associationWarningCount.toString().padStart(2, '0')}</strong></div>
+        <div className="pb-overview-stat" data-testid="photobook-approved-loaded">
+          <span>APPROVATI</span>
+          <strong>{approvedCount.toString().padStart(2, '0')}</strong>
+          <small>{jobId ? 'Nel lavoro' : 'Tra gli album caricati'}</small>
+        </div>
+        <div className="pb-overview-stat" data-testid="photobook-link-warnings-loaded">
+          <span>AVVISI COLLEGAMENTO</span>
+          <strong className={associationWarningCount ? 'is-warm' : ''}>{associationWarningCount.toString().padStart(2, '0')}</strong>
+          <small>{jobId ? 'Nel lavoro' : 'Tra gli album caricati'}</small>
+        </div>
       </section>
 
       {totalPending > 0 && (
