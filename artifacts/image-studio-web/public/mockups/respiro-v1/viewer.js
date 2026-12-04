@@ -138,6 +138,9 @@ function inkFor([r, g, b]) {
   return lum > .45 ? [r, g, b].map(v => Math.round(v * .5)) : [r, g, b].map(v => Math.round(v + (255 - v) * .7));
 }
 
+// Tessuti che non si sono caricati: l'avviso resta finché anche l'altro tessuto, caricandosi, non lo cancellerebbe.
+const fabricErrors = new Set();
+const showFabricStatus = () => { $('status').textContent = fabricErrors.size ? 'Impossibile caricare questo rivestimento. Riprova.' : ''; };
 async function setFabric(id, name) {
   const token = ++fabricTokens[name];
   try {
@@ -148,9 +151,9 @@ async function setFabric(id, name) {
     m.bumpMap = height; m.bumpScale = variant.bumpScale * .55; m.needsUpdate = true;
     chosen[name] = variant;
     if (name === 'spine') { spineInk = inkFor(average); if (pieces.album) rebuildAlbum(); }
-    $('status').textContent = '';
+    fabricErrors.delete(name); showFabricStatus();
   } catch (error) {
-    $('status').textContent = 'Impossibile caricare questo rivestimento. Riprova.';
+    if (token === fabricTokens[name]) { fabricErrors.add(name); showFabricStatus(); }
     console.error(error);
   } finally { markSwatches(); updateSummary(); }
 }
