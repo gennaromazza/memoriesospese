@@ -4,8 +4,7 @@ const h = vi.hoisted(() => ({ list: vi.fn(), authorize: vi.fn() }));
 vi.mock('./firebase-admin.js', () => ({
   db: { collection: () => ({ doc: () => ({ get: async () => ({ data: () => undefined }) }) }) },
 }));
-vi.mock('googleapis', () => ({
-  google: {
+vi.mock('googleapis/build/src/apis/calendar/index.js', () => ({
     auth: {
       JWT: class {
         email = 'active@test.iam.gserviceaccount.com';
@@ -13,7 +12,6 @@ vi.mock('googleapis', () => ({
       },
     },
     calendar: () => ({ events: { list: h.list } }),
-  },
 }));
 
 beforeEach(() => {

@@ -2,11 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('./calendar-destination.js', () => ({ getStudioCalendarId: async () => 'studio' }));
 
 const h = vi.hoisted(() => ({ del: vi.fn(), get: vi.fn() }));
-vi.mock('googleapis', () => ({
-  google: {
+vi.mock('googleapis/build/src/apis/calendar/index.js', () => ({
     auth: { JWT: class { async authorize() { return {}; } } },
     calendar: () => ({ events: { delete: h.del, get: h.get }, calendarList: { get: vi.fn(), list: vi.fn() } }),
-  },
 }));
 
 const apiError = (code: number, message = 'err') => Object.assign(new Error(message), { code, response: { status: code } });

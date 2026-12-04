@@ -15,8 +15,7 @@ vi.mock('./firebase-admin.js', () => ({
   db: { collection: () => ({ doc: () => ({ get: async () => ({ data: () => undefined }) }) }) },
 }));
 
-vi.mock("googleapis", () => ({
-  google: {
+vi.mock("googleapis/build/src/apis/calendar/index.js", () => ({
     auth: {
       JWT: class {
         async authorize() {
@@ -32,7 +31,6 @@ vi.mock("googleapis", () => ({
       },
       events: { list: h.eventsList },
     }),
-  },
 }));
 
 vi.mock("./system-alerts.js", () => ({

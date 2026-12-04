@@ -4,14 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // createEvent non era idempotente (un timeout dopo l'inserimento lasciava un evento orfano).
 const h = vi.hoisted(() => ({ insert: vi.fn(), patch: vi.fn(), del: vi.fn(), get: vi.fn() }));
 vi.mock('./firebase-admin.js', () => ({ db: {} }));
-vi.mock('googleapis', () => ({
-  google: {
+vi.mock('googleapis/build/src/apis/calendar/index.js', () => ({
     auth: { JWT: class { async authorize() { return {}; } } },
     calendar: () => ({
       events: { insert: h.insert, patch: h.patch, delete: h.del, get: h.get },
       calendarList: { get: vi.fn(), list: vi.fn() },
     }),
-  },
 }));
 
 const apiError = (code: number | string, extra: Record<string, unknown> = {}) =>

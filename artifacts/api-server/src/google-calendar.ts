@@ -9,7 +9,10 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { google, type calendar_v3 } from "googleapis";
+// The root googleapis entry loads every Google API before our server can listen.
+// This module needs only Calendar; retain the same calendar/auth API surface.
+import * as google from "googleapis/build/src/apis/calendar/index.js";
+import type { calendar_v3 } from "googleapis";
 import { DateTime } from "luxon";
 import {
   CONSULTATION_TIME_ZONE,
