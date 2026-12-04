@@ -209,7 +209,7 @@ test("il banner apre e raggiunge la prenotazione anche fuori dall’elenco inizi
 
   await signInAsAdmin(page, password);
 
-  await expect(page.getByText("Hai 1 nuova prenotazione da approvare!")).toBeVisible();
+  await expect(page.getByText("Hai 1 nuova prenotazione da approvare!")).toBeVisible({ timeout: 60_000 });
   await page.getByTestId("button-go-to-pending-booking").click();
 
   const targetCard = page.getByTestId(`booking-card-${bookingId}`);

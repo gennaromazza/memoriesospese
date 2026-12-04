@@ -24,8 +24,10 @@ export function useLiveBookings(userId: string, scope: BookingsScope = ALL, read
   const revision = useRef(0), latest = useRef<Booking[] | null>(null);
   const active = !!userId && ready;
   const keyId = bookingsQueryKey(scope).join('|');
+  const [receivedScope, setReceivedScope] = useState<string | null>(null);
   const [loading, setLoading] = useState(active), [streamError, setStreamError] = useState<string | null>(null);
   const [generation, setGeneration] = useState(0);
+  const snapshotScope = `${userId}|${keyId}|${generation}`;
   // L'ultimo scope sempre a portata di mano, senza far dipendere l'effetto dall'identita' dell'array degli id.
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -58,7 +60,10 @@ export function useLiveBookings(userId: string, scope: BookingsScope = ALL, read
     const onRows = (rows: Booking[], fromCache: boolean) => {
       if (fromCache && !rows.length) return; // Wait for the server before declaring an empty database.
       if (fromCache && receivedServerSnapshot) return; // Do not roll back a saved approval on mobile reconnect.
-      if (!fromCache) receivedServerSnapshot = true;
+      if (!fromCache) {
+        receivedServerSnapshot = true;
+        setReceivedScope(snapshotScope);
+      }
       revision.current++;
       latest.current = rows;
       client.setQueryData(key, rows);
@@ -69,7 +74,9 @@ export function useLiveBookings(userId: string, scope: BookingsScope = ALL, read
       return current.mode === 'all' ? subscribeBookings(onRows, failed) : subscribeBookingsForCampaigns(current.campaignIds, onRows, failed);
     } catch (error) { failed(error as Error); return undefined; }
   }, [userId, ready, active, client, generation, keyId]);
-  return { data: userId && ready ? result.data : undefined, isLoading: (loading || (!!userId && !ready)) && !result.data,
+  return { data: userId && ready ? result.data : undefined,
+    hasServerSnapshot: active && receivedScope === snapshotScope,
+    isLoading: (loading || (!!userId && !ready)) && !result.data,
     liveError: streamError || (result.isError ? 'Aggiornamento delle prenotazioni non riuscito.' : null),
     refetch: (options?: RefetchOptions): Promise<void> => {
       if (streamError) setGeneration(value => value + 1);

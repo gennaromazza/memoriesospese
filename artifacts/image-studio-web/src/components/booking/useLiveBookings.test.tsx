@@ -105,6 +105,19 @@ describe('solo le prenotazioni delle campagne indicate', () => {
     expect(api.stop).toHaveBeenCalledTimes(1);
     expect(api.subscribeBookings).toHaveBeenCalledTimes(1);
   });
+  it('attende il server del nuovo ambito anche quando la cache completa è già popolata', () => {
+    client.setQueryData(['bookings'], []);
+    const hook = renderHook(({ scope }) => useLiveBookings('staff', scope), {
+      initialProps: { scope: active as Parameters<typeof useLiveBookings>[1] }, wrapper });
+    act(() => api.subscribeBookingsForCampaigns.mock.calls[0][1]([pending], false));
+    expect(hook.result.current.hasServerSnapshot).toBe(true);
+    hook.rerender({ scope: { mode: 'all' } });
+    expect(hook.result.current.hasServerSnapshot).toBe(false);
+    act(() => api.subscribeBookings.mock.calls[0][0]([pending], true));
+    expect(hook.result.current.hasServerSnapshot).toBe(false);
+    act(() => api.subscribeBookings.mock.calls[0][0]([pending], false));
+    expect(hook.result.current.hasServerSnapshot).toBe(true);
+  });
   it("un nuovo array con gli stessi id non riapre l'ascolto", () => {
     const hook = renderHook(({ ids }) => useLiveBookings('staff', { mode: 'campaigns', campaignIds: ids }), {
       initialProps: { ids: ['b', 'a'] }, wrapper });
