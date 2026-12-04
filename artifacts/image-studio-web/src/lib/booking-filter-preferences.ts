@@ -96,8 +96,7 @@ export function isSavedCampaignPreferenceAvailable(
   campaignFilter: string,
   campaigns: Array<{ id: string; attiva: boolean }>,
 ): boolean {
-  if (campaignFilter === 'active' || campaignFilter === 'all') return true;
-  return campaigns.some((campaign) => campaign.id === campaignFilter && campaign.attiva);
+  return isCampaignFilterAvailable(campaignFilter, campaigns);
 }
 
 export function isCampaignFilterAvailable(

@@ -554,7 +554,7 @@ export default function BookingsManager({
     campaignAutoSelectDoneRef.current = true;
     setCampaignFilter('active');
     setCampaignFilterNotice(
-      'La campagna salvata non è più attiva o disponibile. Ho ripristinato le campagne attive; puoi scegliere e salvare una nuova campagna.',
+      'La campagna salvata non è più disponibile. Ho ripristinato le campagne attive; puoi scegliere e salvare una nuova campagna.',
     );
     if (saved && saved.campaign === campaignFilter) {
       saveBookingFilters(localStorage, { ...saved, campaign: 'active' });
