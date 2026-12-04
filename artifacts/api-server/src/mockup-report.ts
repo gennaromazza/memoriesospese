@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import { z } from 'zod';
+import { RESPIRO_BAND_LABELS } from '../shared/mockup-catalog.js';
 import { mockupConfigurationSchema, type SavedMockup } from '../shared/mockup-types.js';
 
 export const mockupConfirmSchema = z.object({
@@ -15,6 +16,7 @@ export async function buildMockupReport(saved: SavedMockup, previews: z.infer<ty
   const material = option.materials.find(m => m.id === saved.configuration.materialId)!;
   if (saved.configuration.modelId === 'scatola-cornice') return buildBoxReport(saved, material, previews);
   if (saved.configuration.modelId === 'imagebox') return buildImageBoxReport(saved, material, previews);
+  if (saved.configuration.modelId === 'respiro') return buildRespiroReport(saved, material, previews);
   const engravedCover = ['plaque', 'split-photo-fabric'].includes(saved.configuration.coverLayout);
   const rows = [
     ['Laboratorio', option.labName], ['Modello', option.name], ['Codice modello fornitore', option.supplierCode || 'Non impostato'],
@@ -103,5 +105,25 @@ async function buildImageBoxReport(saved: SavedMockup, material: { label: string
     ['Apertura', 'L’album esce dal lato destro; il lato sinistro è chiuso in plexiglass'],
     ['Versione fotolibro', saved.version], ['Revisione mockup confermata', saved.revision], ['Confermato dallo studio', saved.confirmedAt],
   );
+  return renderReport(option, saved, rows, previews);
+}
+
+async function buildRespiroReport(saved: SavedMockup, material: { label: string; supplierCode: string }, previews: z.infer<typeof mockupConfirmSchema>['previews']): Promise<Buffer> {
+  const option = saved.option!;
+  const cfg = saved.configuration;
+  if (cfg.modelId !== 'respiro') throw new Error('Configurazione non valida');
+  const spine = option.materials.find(m => m.id === cfg.spineMaterialId);
+  const rows: unknown[][] = [
+    ['Laboratorio', option.labName], ['Modello', option.name], ['Codice modello fornitore', option.supplierCode || 'Non impostato'],
+    ['Formato album (deciso dallo studio)', `${cfg.format.w} × ${cfg.format.h} cm orizzontale`],
+    ['Colore della fascia', RESPIRO_BAND_LABELS[cfg.bandColor]],
+    ['Tessuto copertina', `${material.label} · ${material.supplierCode || 'codice non impostato'}`],
+    ['Tessuto dorso', `${spine?.label || 'Non disponibile'} · ${spine?.supplierCode || 'codice non impostato'}`],
+    ['Foto copertina', 'Nella finestra della copertina, visibile attraverso il vetro'],
+    ['Frase sul dorso (corsivo)', `«${cfg.spineText}»`],
+    ['Struttura', 'Cornice bianca laccata con vetro davanti, retro chiuso; supporto bianco a sinistra con due lastre in plexiglass'],
+    ['Apertura', 'L’album esce dal lato sinistro'],
+    ['Versione fotolibro', saved.version], ['Revisione mockup confermata', saved.revision], ['Confermato dallo studio', saved.confirmedAt],
+  ];
   return renderReport(option, saved, rows, previews);
 }

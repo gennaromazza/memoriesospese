@@ -271,8 +271,8 @@ export function createPhotobookMockupRouter(
           const model = catalog.models.find(m => m.id === selection.modelId && m.active && m.rendererId);
           if (!model) throw new MockupError(400, 'Modello non disponibile o asset 3D non ancora integrato');
           if (!catalogAllowedForLab({ ...catalog, models: [model] }, lab.data()?.nome)) throw new MockupError(400, 'Plaza LED è disponibile solo per i Nobili');
-          if (rendererNeedsSetup(model.rendererId) && !setupFitsRenderer(model.rendererId, selection.setup)) throw new MockupError(400, model.rendererId === 'imagebox' ? 'Scegli il formato dell’ImageBox prima di pubblicare' : 'Imposta formato e copertina del Quadrobook prima di pubblicare');
-          if (!rendererNeedsSetup(model.rendererId) && selection.setup) throw new MockupError(400, 'Il formato si imposta solo per Quadrobook e ImageBox');
+          if (rendererNeedsSetup(model.rendererId) && !setupFitsRenderer(model.rendererId, selection.setup)) throw new MockupError(400, model.rendererId === 'imagebox' ? 'Scegli il formato dell’ImageBox prima di pubblicare' : model.rendererId === 'respiro' ? 'Scegli il formato del Respiro prima di pubblicare' : 'Imposta formato e copertina del Quadrobook prima di pubblicare');
+          if (!rendererNeedsSetup(model.rendererId) && selection.setup) throw new MockupError(400, 'Il formato si imposta solo per Quadrobook, ImageBox e Respiro');
           const graphicId = boxCoverGraphicId(selection.setup);
           if (graphicId) {
             const graphic = await tx.get(book.ref.collection('mockupAssets').doc(graphicId));

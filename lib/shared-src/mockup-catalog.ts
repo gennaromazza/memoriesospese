@@ -206,6 +206,22 @@ export const IMAGEBOX_FORMATS = [
   { w: 30, h: 40 }, { w: 40, h: 30 },
 ] as const;
 
+// Respiro (Peppe Lab): cornice bianca laccata con vetro, album che esce a sinistra, fascia colorata.
+// La copertina dell'album ha una finestra con la foto del cliente, il dorso un secondo tessuto con una frase.
+// Il formato lo decide lo studio tra quelli di RESPIRO_FORMATS (vedi mockupRespiroSetupSchema).
+export const RESPIRO_MOCKUP_MODEL = {
+  id: 'respiro', name: 'Respiro', assetRevision: 1,
+  coverLayouts: ['window'], defaultCoverLayout: 'window',
+  // Stesso campionario tessuti della Custodia (Peppe Lab).
+  variants: MOCKUP_MODEL.variants,
+} as const;
+/** Formati di Respiro in cm: solo orizzontali, il modello non si fa in verticale. */
+export const RESPIRO_FORMATS = [{ w: 30, h: 20 }, { w: 35, h: 25 }, { w: 40, h: 30 }] as const;
+/** Colori della fascia: Peppe Lab la fa solo in questi tre. */
+export const RESPIRO_BAND_COLORS = ['azzurro', 'rosa', 'tortora'] as const;
+export const RESPIRO_BAND_LABELS: Record<(typeof RESPIRO_BAND_COLORS)[number], string> = { azzurro: 'Azzurro', rosa: 'Rosa', tortora: 'Tortora' };
+export const RESPIRO_SPINE_TEXT_MAX = 40;
+
 /**
  * Step semantici del wizard cliente.
  *
@@ -266,6 +282,15 @@ const BOX_WIZARD_STEPS: readonly MockupWizardStepDefinition[] = [
 ];
 
 // ImageBox: visualizzatore autonomo come il Quadrobook; il formato lo decide lo studio.
+// Respiro: visualizzatore autonomo come ImageBox; il formato lo decide lo studio.
+const RESPIRO_WIZARD_STEPS: readonly MockupWizardStepDefinition[] = [
+  { id: 'band', title: 'La fascia', description: 'Azzurro, rosa o tortora.', nativeStep: 0, panel: 'band' },
+  { id: 'fabric', title: 'I tessuti', description: 'Il tessuto della copertina e quello del dorso.', nativeStep: 0, panel: 'fabric' },
+  { id: 'cover', title: 'Foto nella finestra', description: 'La foto che si vede dalla finestra della copertina.', nativeStep: 0, panel: 'cover' },
+  { id: 'spine', title: 'Frase sul dorso', description: 'La frase in corsivo sul dorso dell’album.', nativeStep: 0, panel: 'spine' },
+  { id: 'summary', title: 'Riepilogo e invio', description: 'Controlla tutte le scelte prima di salvare o inviare la proposta.', nativeStep: 0, panel: 'summary' },
+];
+
 const IMAGEBOX_WIZARD_STEPS: readonly MockupWizardStepDefinition[] = [
   { id: 'fabric', title: 'Il tessuto', description: 'Un tessuto per scatola e album, oppure due tessuti diversi.', nativeStep: 0, panel: 'fabric' },
   { id: 'cover', title: 'Copertina dell’album', description: 'Scegli la copertina e completa foto o incisione.', nativeStep: 0, panel: 'cover' },
@@ -338,6 +363,14 @@ export const MOCKUP_RENDERERS = [
       { layout: 'photo-plaque', title: 'Foto piccola al centro', description: 'Una fotografia al centro della copertina in tessuto.', image: 'imagebox-photo-plaque.svg' },
       { layout: 'plaque', title: 'Placchetta in legno incisa', description: 'Una placchetta di legno al centro, con la scritta incisa.', image: 'imagebox-plaque.svg' },
       { layout: 'split-photo-fabric', title: 'Metà foto e metà tessuto', description: 'Foto verticale a destra, tessuto della scatola a sinistra con incisione.', image: 'imagebox-split-photo-fabric.svg' },
+    ],
+  }),
+  defineRenderer({
+    ...RESPIRO_MOCKUP_MODEL,
+    path: 'respiro-v1/index.html',
+    wizardSteps: RESPIRO_WIZARD_STEPS,
+    coverExamples: [
+      { layout: 'window', title: 'Foto nella finestra', description: 'La tua foto nella finestra della copertina, visibile attraverso il vetro.', image: 'respiro-window.svg' },
     ],
   }),
 ] as const;

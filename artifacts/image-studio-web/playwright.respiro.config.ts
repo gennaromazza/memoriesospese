@@ -16,7 +16,7 @@ const systemChromium = "/repl/tools/bin/chromium";
 
 export default defineConfig({
   testDir: "./e2e",
-  testMatch: "respiro-*.spec.ts",
+  testMatch: "respiro-viewer.spec.ts",
   timeout: 90_000,
   expect: { timeout: 20_000 },
   fullyParallel: false,

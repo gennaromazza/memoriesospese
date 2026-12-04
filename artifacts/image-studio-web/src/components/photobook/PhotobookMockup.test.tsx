@@ -107,7 +107,7 @@ describe('recupero del mockup fotolibro', () => {
       coverLayout: 'full',
       topText: 'Anna',
       bottomText: 'Luca',
-      photoAssetId: source.photoAssetId,
+      photoAssetId: 'photoAssetId' in source ? source.photoAssetId : null,
       crop: { zoom: 1.4, x: 0.3, y: 0.6 },
     });
   });
@@ -265,7 +265,7 @@ describe('recupero del mockup fotolibro', () => {
     const replacement = replaceMockupPhotoReference(configuration, 'back', 'replacement-photo') as unknown as typeof rawConfiguration;
 
     expect(replacement).toEqual({ ...original, backPhotoAssetId: 'replacement-photo' });
-    expect(replacement.photoAssetId).toBe(configuration.photoAssetId);
+    expect(replacement.photoAssetId).toBe((configuration as unknown as typeof rawConfiguration).photoAssetId);
     expect(replacement.modelId).toBe(configuration.modelId);
     expect(replacement.materialId).toBe(configuration.materialId);
     expect(replacement.topText).toBe(rawConfiguration.topText);

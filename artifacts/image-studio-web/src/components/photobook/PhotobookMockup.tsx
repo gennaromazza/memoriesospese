@@ -14,7 +14,7 @@ import { mockupConfigurationSchema, mockupPhotoSchema, type MockupConfiguration,
 import { boxCoverGraphicId, MOCKUP_STATUS_LABELS, optionFor, type MockupSelection } from '@shared/mockup-workflow';
 import MockupOfferEditor from './MockupOfferEditor';
 import { OPEN_MOCKUP_EVENT, type MockupAdminTab } from './MockupAdminFlow';
-import { BOX_MOCKUP_MODEL, IMAGEBOX_MOCKUP_MODEL, MOCKUP_RENDERERS } from '@shared/mockup-catalog';
+import { BOX_MOCKUP_MODEL, IMAGEBOX_MOCKUP_MODEL, MOCKUP_RENDERERS, RESPIRO_MOCKUP_MODEL } from '@shared/mockup-catalog';
 import { hasUnsavedMockupChanges, stableSerialize } from './mockup-dirty-state';
 import { isMockupOfferEditorDisabled, shouldConfirmMockupOfferEdit } from './mockup-offer-edit-guard';
 import MockupClientApproval from './MockupClientApproval';
@@ -234,7 +234,9 @@ export default function PhotobookMockup({ photobookId, version, token, readOnly 
   const title = presentation.title;
   // Quadrobook e ImageBox hanno un visualizzatore autonomo, con i propri passi e le proprie foto.
   const isImageBox = renderer?.id === IMAGEBOX_MOCKUP_MODEL.id;
-  const isBox = renderer?.id === BOX_MOCKUP_MODEL.id || isImageBox;
+  // Respiro usa lo stesso schema dei visualizzatori autonomi (passi e foto gestiti dal visualizzatore).
+  const isRespiro = renderer?.id === RESPIRO_MOCKUP_MODEL.id;
+  const isBox = renderer?.id === BOX_MOCKUP_MODEL.id || isImageBox || isRespiro;
   // Le grafiche da incidere le carica lo studio, e solo quando prepara lui il mockup.
   const allowGraphics = !token && state.data?.mockupPath === 'studio';
   const noModelAssigned = !token && !!state.data && !state.data.offer?.options.length && !state.data.saved;
@@ -289,7 +291,7 @@ export default function PhotobookMockup({ photobookId, version, token, readOnly 
       skipSlot,
     );
   const savedBoxPhotos = async (cfg: MockupConfiguration, label = 'Foto salvata') =>
-    cfg.modelId === BOX_MOCKUP_MODEL.id || cfg.modelId === IMAGEBOX_MOCKUP_MODEL.id ? (await loadSavedPhotos(cfg, { boxPhoto: label })).boxPhotos : undefined;
+    cfg.modelId === BOX_MOCKUP_MODEL.id || cfg.modelId === IMAGEBOX_MOCKUP_MODEL.id || cfg.modelId === RESPIRO_MOCKUP_MODEL.id ? (await loadSavedPhotos(cfg, { boxPhoto: label })).boxPhotos : undefined;
   const recordSaved = (value: SavedMockup) => {
     revision.current = value.revision;
     dirtyContext.current.saved = value;
@@ -570,7 +572,7 @@ export default function PhotobookMockup({ photobookId, version, token, readOnly 
       upload.current?.click();
     },
     pickGallery: (slot, photoId) => {
-      const target = slot === 'album' ? 'cover' : slot as 'base' | 'lid';
+      const target = slot === 'album' || slot === 'cover' ? 'cover' : slot as 'base' | 'lid';
       setBoxSlot(target);
       void selectPhoto(() => request('/gallery-photo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ photoId }) }), target);
     },
@@ -597,9 +599,9 @@ export default function PhotobookMockup({ photobookId, version, token, readOnly 
       if (event.data.type === 'close') hostActions.current.close();
       if (event.data.type === 'submit') hostActions.current.submit();
       if (event.data.type === 'step') hostActions.current.step();
-      if (event.data.type === 'pick-gallery' && ['base', 'lid', 'album'].includes(event.data.slot) && typeof event.data.photoId === 'string') hostActions.current.pickGallery(event.data.slot, event.data.photoId);
+      if (event.data.type === 'pick-gallery' && ['base', 'lid', 'album', 'cover'].includes(event.data.slot) && typeof event.data.photoId === 'string') hostActions.current.pickGallery(event.data.slot, event.data.photoId);
       if (event.data.type === 'pick-graphic' && typeof event.data.slot === 'string') hostActions.current.pickGraphic(event.data.slot);
-      if (event.data.type === 'pick-photo' && ['base', 'lid', 'album'].includes(event.data.slot)) {
+      if (event.data.type === 'pick-photo' && ['base', 'lid', 'album', 'cover'].includes(event.data.slot)) {
         setBoxSlot(event.data.slot === 'album' ? 'cover' : event.data.slot);
         if (event.data.source === 'upload') upload.current?.click(); else setPicker(true);
       }
@@ -633,7 +635,7 @@ export default function PhotobookMockup({ photobookId, version, token, readOnly 
                     migratedConfiguration[field] = incoming[field];
                   }
                   setMessage('Una foto precedente non è disponibile: scegli una nuova foto nel visualizzatore.');
-                } else if (recovery.option.rendererId === BOX_MOCKUP_MODEL.id || recovery.option.rendererId === IMAGEBOX_MOCKUP_MODEL.id) {
+                } else if (recovery.option.rendererId === BOX_MOCKUP_MODEL.id || recovery.option.rendererId === IMAGEBOX_MOCKUP_MODEL.id || recovery.option.rendererId === RESPIRO_MOCKUP_MODEL.id) {
                   const photos: NonNullable<typeof assets.assets.boxPhotos> = {};
                   for (const field of recovery.plan.reusablePhotoFields) {
                     if (field === 'photoAssetId' && assets.assets.boxPhotos?.base) photos.base = assets.assets.boxPhotos.base;
@@ -668,6 +670,14 @@ export default function PhotobookMockup({ photobookId, version, token, readOnly 
         }
         if (draft?.modelId === BOX_MOCKUP_MODEL.id) {
           setConfigurationIssue(parsed.success ? '' : !draft.photoAssetId ? 'Scegli la foto del quadro da parete.' : !draft.lidPhotoAssetId ? 'Scegli la foto della cornice da tavolo.' : draft.coverLayout === 'photo' && !draft.coverPhotoAssetId ? 'Scegli la foto della copertina.' : 'Controlla le scelte: tessuto non disponibile per questo modello.');
+          initializing.current = false;
+          return;
+        }
+        if (draft?.modelId === RESPIRO_MOCKUP_MODEL.id) {
+          setConfigurationIssue(parsed.success ? ''
+            : !draft.coverPhotoAssetId ? 'Scegli la foto della copertina.'
+            : !String(draft.spineText || '').trim() ? 'Scrivi la frase del dorso.'
+            : 'Controlla le scelte: tessuto non disponibile per questo modello.');
           initializing.current = false;
           return;
         }
@@ -863,7 +873,7 @@ export default function PhotobookMockup({ photobookId, version, token, readOnly 
       back: 'del plexiglass posteriore',
       base: isImageBox ? 'del fondo della scatola' : 'del fondo del quadro',
       lid: 'del tappo del quadro',
-      cover: isImageBox ? 'della copertina dell’album' : 'della copertina del quadro',
+      cover: isImageBox || isRespiro ? 'della copertina dell’album' : 'della copertina del quadro',
       coverGraphic: 'della grafica incisa sulla copertina',
       glassGraphic: 'della grafica incisa sul plexiglass',
     } as const)[slot];
@@ -911,7 +921,7 @@ export default function PhotobookMockup({ photobookId, version, token, readOnly 
       initializing.current = false;
       setConfiguration(configuration);
       setDirty(true);
-      setFrontPhotoPresent(!!configuration.photoAssetId);
+      setFrontPhotoPresent(!!('photoAssetId' in configuration && configuration.photoAssetId));
       setBackPhotoPresent(!!('backPhotoAssetId' in configuration && configuration.backPhotoAssetId));
       apply({
         configuration,
@@ -1034,7 +1044,7 @@ export default function PhotobookMockup({ photobookId, version, token, readOnly 
       const cfg = item.configuration;
       const boxPhotos = await savedBoxPhotos(cfg, `Foto r${item.revision}`);
       let photo;
-      if (!boxPhotos && cfg.photoAssetId) {
+      if (!boxPhotos && 'photoAssetId' in cfg && cfg.photoAssetId) {
         try {
           const blob = await (await request(`/photos/${cfg.photoAssetId}`)).blob();
           photo = { id: cfg.photoAssetId, name: `Foto r${item.revision}`, source: 'saved' as const, blob };
