@@ -32,7 +32,8 @@ const WALL = 0.02;                   // fianco destro della cornice
 const RIM = 0.024;                   // larghezza della battuta attorno al vetro
 const BT = 0.009;                    // spessore della fascia
 const MAT = 0.022;                   // margine di tessuto tra il bordo del vetro e la finestra della foto
-const FORMATS = [[20, 30], [30, 20], [25, 35], [35, 25], [30, 40], [40, 30]];
+// Respiro esiste solo in orizzontale: larghezza × altezza in cm. I verticali non si possono fare.
+const FORMATS = [[30, 20], [35, 25], [40, 30]];
 let AW, AH;                          // album (larghezza × altezza)
 let L, SH, FD, HL, BW, x0, xF, x1;   // struttura: lunghezza, altezza, profondità, portalbum, fascia, ascisse
 function setDims(w, h) {
@@ -40,7 +41,7 @@ function setDims(w, h) {
   L = AW + 2 * C + WALL;
   SH = AH + 2 * C + 2 * T;
   FD = AD + 2 * C + 2 * (G + FR);
-  // Portalbum e fascia in proporzione alla larghezza: negli album stretti (verticali) la finestra resta ampia.
+  // Portalbum e fascia in proporzione alla larghezza dell'album.
   HL = Math.min(.1, Math.max(.05, AW * .22));
   BW = Math.min(.07, Math.max(.04, AW * .16));
   x0 = -L / 2; xF = x0 + HL; x1 = L / 2;
@@ -475,7 +476,7 @@ function syncAll() { syncBandUi(); syncSpineUi(); syncFormatUi(); }
 // Strumenti studio (solo prototipo, #studio): formato.
 for (const [w, h] of FORMATS) {
   const b = document.createElement('button'); b.type = 'button'; b.dataset.format = `${w}x${h}`;
-  b.textContent = `${w} × ${h} ${w > h ? 'orizzontale' : 'verticale'}`;
+  b.textContent = `${w} × ${h} orizzontale`;
   b.onclick = () => applyFormat(w, h);
   $('formatChoice').append(b);
 }
