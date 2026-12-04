@@ -1438,7 +1438,7 @@ export default function PhotobooksManager({
  * Riquadro spedizione laboratorio collegata a un fotolibro mandato in stampa:
  * laboratorio, stato, scadenza file, link Drive e retry per pagine mancanti.
  */
-function PhotobookShipmentInfo({
+export function PhotobookShipmentInfo({
   shipmentId,
   book,
 }: {
@@ -1446,6 +1446,7 @@ function PhotobookShipmentInfo({
   book: Photobook;
 }) {
   const { toast } = useToast();
+  const [manualDriveConfirmationRequired, setManualDriveConfirmationRequired] = useState(false);
   const [supplementalUploading, setSupplementalUploading] = useState(false);
   const [archivedPageBusyId, setArchivedPageBusyId] = useState<string | null>(null);
   const { data: shipment, isLoading, isError, error, refetch } = useQuery<LabShipment>({
@@ -1554,8 +1555,9 @@ function PhotobookShipmentInfo({
   });
 
   const sendMutation = useMutation({
-    mutationFn: () => sendShipment(shipmentId),
+    mutationFn: (allowManualDriveFiles: boolean) => sendShipment(shipmentId, undefined, allowManualDriveFiles),
     onSuccess: (updated) => {
+      setManualDriveConfirmationRequired(false);
       queryClient.setQueryData(['/api/lab-shipments', shipmentId], updated);
       queryClient.invalidateQueries({ queryKey: ['/api/lab-shipments', shipmentId] });
       queryClient.invalidateQueries({ queryKey: ['/api/lab-shipments/job'] });
@@ -1565,7 +1567,12 @@ function PhotobookShipmentInfo({
         description: `Email inviata${updated.labNome ? ` a ${updated.labNome}` : ''} con il link Google Drive ai file di stampa.`,
       });
     },
-    onError: (e: any) => {
+    onError: (e: any, allowManualDriveFiles) => {
+      if (!allowManualDriveFiles && e.code === 'MANUAL_DRIVE_FILES_CONFIRMATION_REQUIRED') {
+        setManualDriveConfirmationRequired(true);
+        return;
+      }
+      setManualDriveConfirmationRequired(false);
       void refetch();
       toast({ title: 'Errore invio email', description: e.message, variant: 'destructive' });
     },
@@ -1918,7 +1925,19 @@ function PhotobookShipmentInfo({
           </p>
         )}
       </div>
-      <LabSendFeedback shipment={shipment} pending={sendMutation.isPending} error={sendMutation.error} />
+      <LabSendFeedback
+        shipment={shipment}
+        pending={sendMutation.isPending}
+        error={manualDriveConfirmationRequired ? null : sendMutation.error}
+        manualDriveConfirmationRequired={manualDriveConfirmationRequired}
+        onConfirmManualDriveFiles={
+          !supplementalUploading && !expired && !transferRunning && selectedLabValid
+            && !shipment.mockupDispatching && !cleanupNeedsAttention && obsoletePages.length === 0
+            && !['uploading', 'needs_review'].includes(shipment.mockupTransfer?.status || '')
+            ? () => sendMutation.mutate(true)
+            : undefined
+        }
+      />
       <PhotobookShipmentOperations shipment={shipment} />
       {transfer?.instructionsError && <p role="alert" className="text-xs text-destructive">{transfer.instructionsError} Riprendi la preparazione: le pagine già verificate non saranno ricopiate.</p>}
       {shipment.drivePageVerification?.status === 'failed' && (
@@ -1980,7 +1999,7 @@ function PhotobookShipmentInfo({
               variant={shipment.sentAt ? 'outline' : 'default'}
               disabled={sendMutation.isPending || supplementalUploading || expired || incomplete || !selectedLabValid || shipment.mockupDispatching || obsoletePages.length > 0 || cleanupNeedsAttention
                 || ['uploading', 'needs_review'].includes(shipment.mockupTransfer?.status || '')}
-              onClick={() => sendMutation.mutate()}
+              onClick={() => sendMutation.mutate(false)}
               data-testid="button-send-lab-email"
             >
               {sendMutation.isPending ? (

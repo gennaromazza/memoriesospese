@@ -27,6 +27,12 @@ I file di produzione possono essere caricati direttamente nella cartella Drive: 
 
 **How to apply:** La conferma riguarda gli allegati del mockup, non autorizza pagine mancanti o obsolete, trasferimenti in corso o un invio a un lavoro diverso. I fotolibri autonomi restano validi senza un lavoro fittizio.
 
+Le correzioni all’invio devono essere verificate nell’azione della schermata effettivamente usata dallo studio, sia nella coda dei fotolibri sia nella scheda lavoro.
+
+**Why:** Un test del solo avviso condiviso non dimostra che ogni comando di invio gestisca la conferma: un percorso può continuare a presentarla come errore bloccante.
+
+**How to apply:** Simulare il primo clic, la risposta di avviso e il secondo clic di conferma; controllare che non parta alcuna email prima della scelta esplicita.
+
 Una conferma esplicita di invio esterno dello studio vale come invio manuale, non come email spedita dalla piattaforma. Non inventare la data effettiva né una scadenza Drive quando non sono note.
 
 **Why:** Lo studio può sostituire manualmente i file e contattare il laboratorio fuori dalla piattaforma; il vecchio inventario non giustifica un nuovo invio e una scadenza automatica rischia di eliminare materiali ancora necessari.
