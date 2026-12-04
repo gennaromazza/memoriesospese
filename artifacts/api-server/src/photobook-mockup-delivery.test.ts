@@ -58,6 +58,20 @@ describe('Allegato mockup confermato nella spedizione esistente', () => {
     h.docs.set('labs/lab', { attivo: true, dataProcessingAgreementStatus: 'signed', dataProcessingAgreementReference: 'DPA-01', dataProcessingAgreementSignedAt: { toMillis: () => 1000 } });
   });
   const attach = async () => attachConfirmedMockup(await ref('photobooks/book').get(), 1, 3);
+  it.each([null, undefined])('allega il rendering dei libri autonomi anche con lavoro assente rappresentato diversamente (%s)', async bookJobId => {
+    const book = h.docs.get('photobooks/book');
+    const shipment = h.docs.get('labShipments/shipment');
+    if (bookJobId === undefined) delete book.jobId;
+    else book.jobId = bookJobId;
+    if (bookJobId === null) delete shipment.jobId;
+    else shipment.jobId = null;
+    await attach();
+    const updated = h.docs.get('labShipments/shipment');
+    expect(updated.files.some((file: any) => file.name.endsWith('.html'))).toBe(true);
+    expect(updated.mockupTransfer.status).toBe('attached');
+    expect(updated.status).toBe('da_inviare');
+    expect(updated.sentAt).toBeUndefined();
+  });
   const readiness = async () => {
     const dbMock = { collection: (name: string) => name === 'photobookPages'
       ? { where: () => ({ where: () => ({ get: async () => ({ docs: [{ id: 'page', data: () => h.docs.get('photobookPages/page') }] }) }) }) }

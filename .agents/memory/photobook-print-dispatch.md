@@ -98,3 +98,9 @@ Nei claim opzionali, campo assente e `null` non sono necessariamente equivalenti
 **Why:** Firestore rifiuta `undefined`, ma sostituirlo automaticamente con `null` può far fallire i confronti che proteggono la proprietà dell'operazione.
 
 **How to apply:** Omettere i campi opzionali non presenti nei write; nei test dei trasferimenti, rifiutare ricorsivamente i valori `undefined` come fa Firestore reale.
+
+Per l’associazione facoltativa a un lavoro, campo assente e `null` indicano entrambi un fotolibro autonomo e devono risultare equivalenti nei controlli di destinazione.
+
+**Why:** Un libro autonomo e la sua spedizione possono usare rappresentazioni diverse dell’assenza: confrontarle rigidamente blocca anche la copia del rendering confermato.
+
+**How to apply:** Normalizzare solo l’associazione facoltativa durante il confronto, mantenendo rigorosi gli ID effettivi di lavoro, fotolibro e laboratorio. Non applicare questa equivalenza ai claim di trasferimento.

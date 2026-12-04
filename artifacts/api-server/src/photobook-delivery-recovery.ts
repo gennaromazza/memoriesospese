@@ -4,7 +4,7 @@ export function permitsMockupDeliveryRecovery(
 ): boolean {
   return book?.locked === true && book.currentVersion === version && !!book.labShipmentId
     && shipment?.sourceType === 'photobook' && shipment.photobookId === bookId
-    && shipment.photobookVersion === version && shipment.jobId === book.jobId
+    && shipment.photobookVersion === version && (shipment.jobId ?? null) === (book.jobId ?? null)
     && (!labId || shipment.labId === labId)
     && (permitsMockupAttachmentState(shipment) || permitsMockupAttachmentState(shipment, true)) && !!shipment.driveFolderId
     && !shipment.deletedFromDrive && !shipment.mockupSnapshot && !shipment.mockupDispatching

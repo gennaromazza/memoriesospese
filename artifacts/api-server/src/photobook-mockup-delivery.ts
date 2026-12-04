@@ -43,7 +43,7 @@ async function validateRecoveryContext(book: DocumentSnapshot, version: number, 
   const shipmentDoc = await shipmentRef.get();
   const shipment = shipmentDoc.data();
   if (!shipmentDoc.exists || !shipment?.driveFolderId || shipment.sourceType !== 'photobook' || shipment.photobookId !== book.id
-    || shipment.jobId !== book.data()?.jobId || shipment.labId !== saved.option.labId
+    || (shipment.jobId ?? null) !== (book.data()?.jobId ?? null) || shipment.labId !== saved.option.labId
     || !permitsMockupAttachmentState(shipment, attachment.afterDispatch === true)
     || shipment.deletedFromDrive || shipment.mockupDispatching || shipment.pageTransfer?.status === 'running'
     || (attachment.afterDispatch && book.data()?.labShipmentId !== attachment.shipmentId)
@@ -85,7 +85,7 @@ async function finalizeAttachment(book: DocumentSnapshot, version: number, revis
     const labDoc = await tx.get(db.collection('labs').doc(saved.option!.labId));
     const data = freshShipment.data();
     if (freshAttachment.data()?.claim !== attachment.claim || freshAttachment.data()?.recoveryClaim !== attachment.recoveryClaim || !data || !freshBook.exists
-      || freshBook.data()?.currentVersion !== version || freshBook.data()?.jobId !== data.jobId
+      || freshBook.data()?.currentVersion !== version || (freshBook.data()?.jobId ?? null) !== (data.jobId ?? null)
       || data.mockupTransfer?.claim !== attachment.claim
       || data.driveFolderId !== attachment.driveFolderId || data.labId !== saved.option!.labId
       || data.sourceType !== 'photobook' || data.photobookId !== book.id
@@ -188,7 +188,7 @@ export async function resumeMockupAttachment(book: DocumentSnapshot, version: nu
     const labDoc = saved?.option ? await tx.get(db.collection('labs').doc(saved.option.labId)) : null;
     if (!bookDoc.exists || bookDoc.data()?.currentVersion !== version || !saved || saved.revision !== revision || saved.status !== 'confirmed'
       || !saved.option || !shipment || shipment.sourceType !== 'photobook' || shipment.photobookId !== book.id
-      || shipment.jobId !== bookDoc.data()?.jobId || shipment.labId !== saved.option.labId || !shipment.driveFolderId
+      || (shipment.jobId ?? null) !== (bookDoc.data()?.jobId ?? null) || shipment.labId !== saved.option.labId || !shipment.driveFolderId
       || (attachment.driveFolderId && shipment.driveFolderId !== attachment.driveFolderId)
       || !permitsMockupAttachmentState(shipment, attachment.afterDispatch === true)
       || (attachment.afterDispatch && (bookDoc.data()?.labShipmentId !== attachment.shipmentId
@@ -262,7 +262,7 @@ export async function attachConfirmedMockup(book: DocumentSnapshot, version: num
     const shipmentRef = db.collection('labShipments').doc(shipmentId);
     const shipmentDoc = await tx.get(shipmentRef);
     const shipment = shipmentDoc.data();
-    if (!shipmentDoc.exists || shipment!.sourceType !== 'photobook' || shipment!.photobookId !== book.id || shipment!.jobId !== fresh.data()!.jobId || shipment!.labId !== saved.option.labId) {
+    if (!shipmentDoc.exists || shipment!.sourceType !== 'photobook' || shipment!.photobookId !== book.id || (shipment!.jobId ?? null) !== (fresh.data()!.jobId ?? null) || shipment!.labId !== saved.option.labId) {
       throw new MockupDeliveryError(
         409,
         'La spedizione deve appartenere a questo lavoro, fotolibro e laboratorio del mockup',
