@@ -509,11 +509,13 @@ export default function BookingsManager({
     [scopeAll, activeCampaignIds],
   );
   const {
-    data: allBookings = [],
+    data: loadedBookings,
+    hasServerSnapshot,
     isLoading,
     refetch,
     liveError,
   } = useLiveBookings(user?.uid || '', bookingsScope, scopeAll || campaignsLoaded);
+  const allBookings = useMemo(() => loadedBookings ?? [], [loadedBookings]);
   useEffect(() => {
     const fresh = allBookings.find(booking => booking.id === selectedBooking?.id);
     if (fresh && fresh !== selectedBooking) setSelectedBooking(fresh);
@@ -552,7 +554,7 @@ export default function BookingsManager({
     campaignAutoSelectDoneRef.current = true;
     setCampaignFilter('active');
     setCampaignFilterNotice(
-      'La campagna salvata non è più attiva o disponibile. Ho ripristinato le campagne attive; puoi scegliere e salvare una nuova campagna.',
+      'La campagna salvata non è più disponibile. Ho ripristinato le campagne attive; puoi scegliere e salvare una nuova campagna.',
     );
     if (saved && saved.campaign === campaignFilter) {
       saveBookingFilters(localStorage, { ...saved, campaign: 'active' });
@@ -1079,7 +1081,7 @@ export default function BookingsManager({
     if (!highlightBookingId) return;
 
     // Attendi il caricamento dei dati prima di procedere
-    if (isLoading) {
+    if (isLoading || !loadedBookings || !hasServerSnapshot) {
       return; // Non chiamare onHighlightComplete - l'effect riproverà quando isLoading diventa false
     }
 
@@ -1097,28 +1099,33 @@ export default function BookingsManager({
       return;
     }
 
-    // Calcola la pagina (per day groups) dove si trova il booking
-    const bookingDate = getDateFromTimestamp(targetBooking.dataShootingInizio);
-    const allDayGroups = groupBookingsByDay(allBookings, sortDirection);
-    let targetPage = 1;
-    if (bookingDate) {
-      const targetDateKey = format(startOfDay(bookingDate), "yyyy-MM-dd");
-      const groupIndex = allDayGroups.findIndex(g => g.dateKey === targetDateKey);
-      if (groupIndex !== -1) {
-        targetPage = Math.floor(groupIndex / ITEMS_PER_PAGE_GROUPS) + 1;
-      }
+    // Prima attendi il reset dei filtri. Il loro effetto resetta anche la pagina:
+    // impostare qui la pagina di destinazione la farebbe tornare subito a 1.
+    if (
+      selectedStato !== "all" || searchQuery !== "" || timeFilter !== "all" ||
+      workflowFilter !== "all" || selectionFilter !== "all" || campaignFilter !== "all"
+    ) {
+      setSelectedStato("all");
+      setSearchQuery("");
+      setTimeFilter("all");
+      setWorkflowFilter("all");
+      setSelectionFilter("all");
+      setCampaignFilter("all");
+      return;
     }
 
-    // Reset TUTTI i filtri e paginazione in modo sincrono
-    setSelectedStato("all");
-    setSearchQuery("");
-    setTimeFilter("all");
-    setWorkflowFilter("all");
-    setSelectionFilter("all");
-    setCampaignFilter("all");
-    setCurrentPage(targetPage);
+    // Usa gli stessi gruppi della lista effettivamente renderizzata.
+    const groupIndex = dayGroups.findIndex(group =>
+      group.bookings.some(booking => booking.id === highlightBookingId),
+    );
+    if (groupIndex < 0) return;
+    const targetPage = Math.floor(groupIndex / ITEMS_PER_PAGE_GROUPS) + 1;
+    if (currentPage !== targetPage) {
+      setCurrentPage(targetPage);
+      return;
+    }
 
-    // Timeout per assicurarsi che il DOM sia renderizzato dopo cambio pagina
+    // L'effetto riparte dopo il commit della pagina corretta, non prima.
     highlightTimeoutRef.current = setTimeout(() => {
       const element = bookingRefs.current[highlightBookingId];
       if (element) {
@@ -1144,7 +1151,7 @@ export default function BookingsManager({
         onHighlightComplete?.();
       }
       highlightTimeoutRef.current = null;
-    }, 300);
+    }, 0);
 
     // Cleanup on unmount
     return () => {
@@ -1157,7 +1164,11 @@ export default function BookingsManager({
         clearHighlightTimeoutRef.current = null;
       }
     };
-  }, [highlightBookingId, allBookings, isLoading, onHighlightComplete, sortDirection, scopeAll]);
+  }, [
+    highlightBookingId, allBookings, loadedBookings, hasServerSnapshot, isLoading, onHighlightComplete, scopeAll,
+    selectedStato, searchQuery, timeFilter, workflowFilter, selectionFilter,
+    campaignFilter, dayGroups, currentPage,
+  ]);
 
   // Mutation: Approva prenotazione
   const approveMutation = useBookingApproval({

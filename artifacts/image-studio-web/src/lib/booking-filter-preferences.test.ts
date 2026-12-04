@@ -77,13 +77,28 @@ describe('preferenze dei filtri prenotazioni', () => {
     expect(getInitialBookingFilters('', readSavedBookingFilters(storage)).campaign).toBe('active');
   });
 
-  it('riconosce una campagna archiviata come preferenza non più valida', () => {
+  it('riapre una campagna archiviata salvata se esiste ancora', () => {
     const campaigns = [
       { id: 'natale-2026', attiva: false },
       { id: 'primavera', attiva: true },
     ];
-    expect(isSavedCampaignPreferenceAvailable('natale-2026', campaigns)).toBe(false);
+    saveBookingFilters(storage, { campaign: 'natale-2026' });
+
+    const reopened = getInitialBookingFilters('', readSavedBookingFilters(storage));
+
+    expect(reopened.campaign).toBe('natale-2026');
+    expect(isSavedCampaignPreferenceAvailable(reopened.campaign, campaigns)).toBe(true);
     expect(isCampaignFilterAvailable('natale-2026', campaigns)).toBe(true);
+  });
+
+  it('riconosce come non disponibile il riferimento a una campagna rimossa', () => {
+    const campaigns = [{ id: 'primavera', attiva: true }];
     expect(isSavedCampaignPreferenceAvailable('missing', campaigns)).toBe(false);
+  });
+
+  it('mantiene validi i filtri speciali per campagne attive e tutte le campagne', () => {
+    expect(isSavedCampaignPreferenceAvailable('active', [])).toBe(true);
+    expect(isSavedCampaignPreferenceAvailable('all', [])).toBe(true);
+    expect(isCampaignFilterAvailable('all', [])).toBe(true);
   });
 });

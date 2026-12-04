@@ -49,6 +49,10 @@ task = "shell.exec"
 args = "node dist/index.js"
 
 [[ports]]
+localPort = 4186
+externalPort = 5000
+
+[[ports]]
 localPort = 5000
 externalPort = 80
 
@@ -67,6 +71,10 @@ externalPort = 8080
 [[ports]]
 localPort = 8081
 externalPort = 8081
+
+[[ports]]
+localPort = 8186
+externalPort = 6000
 
 [[ports]]
 localPort = 21541
