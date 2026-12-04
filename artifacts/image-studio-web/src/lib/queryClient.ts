@@ -6,7 +6,14 @@ import { auth } from "./firebase";
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     const text = (await res.text()) || res.statusText;
-    throw new Error(`${res.status}: ${text}`);
+    let code: string | undefined;
+    try {
+      const body = JSON.parse(text);
+      if (typeof body?.code === "string") code = body.code;
+    } catch {
+      // Non-JSON failures retain the existing HTTP error message.
+    }
+    throw Object.assign(new Error(`${res.status}: ${text}`), { code });
   }
 }
 

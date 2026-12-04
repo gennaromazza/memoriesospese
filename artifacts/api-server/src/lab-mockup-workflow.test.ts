@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { MOCKUP_MODEL } from '../shared/mockup-catalog';
 import peppeLabCatalog from '../../image-studio-web/public/mockups/custodia-v1/peppe-lab-catalog.json';
-const h = vi.hoisted(() => ({ docs: new Map<string, any>(), sends: 0, failSend: false, failMockupAttachment: false, sendDelayMs: 0, queue: Promise.resolve() }));
+const h = vi.hoisted(() => ({ docs: new Map<string, any>(), sends: 0, failSend: false, failMockupAttachment: false, failDriveVerification: false, sendDelayMs: 0, queue: Promise.resolve() }));
 function ref(path: string): any {
   return { id: path.split('/').pop(), path, collection: (name: string) => collection(`${path}/${name}`), get: async () => { const value = h.docs.get(path); return { exists: !!value, id: path.split('/').pop(), ref: ref(path), data: () => value ? structuredClone(value) : undefined }; }, update: async (data: any) => {
     const value = h.docs.get(path);
@@ -25,7 +25,7 @@ function collection(name: string, filters: Array<[string, unknown]> = []): any {
     get: async () => ({ docs: [...h.docs].filter(([path, value]) => path.startsWith(`${name}/`) && filters.every(([field, expected]) => value[field] === expected)).map(([path]) => ({ id: path.split('/').pop(), data: () => h.docs.get(path) })) }),
   };
 }
-vi.mock('./firebase-admin.js', () => ({ db: {
+vi.mock('./firebase-admin.js', () => ({ storage: { bucket: () => ({}) }, db: {
   collection,
   runTransaction: async (run: any) => {
     const previous = h.queue;
@@ -54,13 +54,16 @@ vi.mock('./photobook-mockup-delivery.js', () => ({
   },
 }));
 vi.mock('./photobook-drive-copy.js', () => ({
-  verifyPhotobookDrivePages: async (_folderId: string, pages: any[]) => pages,
+  verifyPhotobookDrivePages: async (_folderId: string, pages: any[]) => {
+    if (h.failDriveVerification) throw new Error('Pagina corrente mancante su Drive');
+    return pages;
+  },
 }));
 import router from './lab-routes';
 describe('Catalogo laboratori e protezioni spedizione mockup', () => {
   let server: Server; let base: string;
   beforeEach(async () => {
-    h.docs.clear(); h.sends = 0; h.failSend = false; h.failMockupAttachment = false; h.sendDelayMs = 0; h.queue = Promise.resolve();
+    h.docs.clear(); h.sends = 0; h.failSend = false; h.failMockupAttachment = false; h.failDriveVerification = false; h.sendDelayMs = 0; h.queue = Promise.resolve();
     h.docs.set('labs/lab', { nome: 'Laboratorio', email: 'lab@example.test', attivo: true });
     h.docs.set('labShipments/shipment', { sourceType: 'photobook', jobId: 'job', labId: 'lab', driveFolderId: 'folder', shareableLink: 'https://drive.google.com/example', status: 'da_inviare', files: [], mockupSnapshot: { labId: 'lab', revision: 3 } });
     h.docs.set('jobs/job', { nomeEvento: 'Lavoro test' });
@@ -152,9 +155,11 @@ describe('Catalogo laboratori e protezioni spedizione mockup', () => {
     expect(h.docs.get('labShipments/shipment').status).toBe('inviato');
     expect(h.docs.get('labShipments/shipment').mockupDispatching).toBe(false);
   });
-  it('consente di inviare i file manuali dopo aver avvisato del mockup non collegato', async () => {
+  it.each(['job', null])('consente i file manuali dopo l’avviso, anche senza lavoro collegato (%s)', async jobId => {
     const shipment = h.docs.get('labShipments/shipment');
+    delete shipment.mockupSnapshot;
     Object.assign(shipment, {
+      jobId,
       photobookId: 'book',
       photobookVersion: 1,
       pageTransfer: { status: 'completed', failed: [] },
@@ -162,7 +167,7 @@ describe('Catalogo laboratori e protezioni spedizione mockup', () => {
     });
     h.docs.set('photobooks/book', {
       currentVersion: 1,
-      jobId: 'job',
+      jobId: jobId || undefined,
       versions: [{ version: 1, pageCount: 1 }],
     });
     h.docs.set('photobooks/book/mockups/v1', { status: 'confirmed', revision: 2 });
@@ -175,6 +180,14 @@ describe('Catalogo laboratori e protezioni spedizione mockup', () => {
     expect(firstAttempt.status).toBe(409);
     expect(await firstAttempt.json()).toMatchObject({ code: 'MANUAL_DRIVE_FILES_CONFIRMATION_REQUIRED' });
     expect(h.sends).toBe(0);
+
+    h.failDriveVerification = true;
+    const missingPagesAttempt = await request('/lab-shipments/shipment/send', 'POST', { allowManualDriveFiles: true });
+    expect(missingPagesAttempt.status).toBe(409);
+    expect(await missingPagesAttempt.json()).toMatchObject({ error: expect.stringContaining('Pagina corrente mancante') });
+    expect(h.sends).toBe(0);
+    expect(h.docs.get('labShipments/shipment').mockupDispatching).toBe(false);
+    h.failDriveVerification = false;
 
     const confirmedAttempt = await request('/lab-shipments/shipment/send', 'POST', { allowManualDriveFiles: true });
     expect(confirmedAttempt.status).toBe(200);

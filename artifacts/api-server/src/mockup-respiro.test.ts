@@ -15,7 +15,7 @@ const respiro = (extra: Record<string, unknown> = {}) => ({
   spineMaterialId: spine.id, spineAppearanceRevision: spine.appearanceRevision,
   bandColor: 'tortora', format: { w: 35, h: 25 }, coverPhotoAssetId: photo, spineText: 'Giulia e Marco', ...extra,
 });
-const option = (setup?: unknown, materials = [cover, spine]): MockupOption => ({
+const option = (setup?: unknown, materials: ReadonlyArray<{ id: string }> = [cover, spine]): MockupOption => ({
   id: uuid, name: 'Respiro', supplierCode: 'RSP', rendererId: 'respiro', active: true, materialIds: materials.map(m => m.id),
   labId: 'lab', labName: 'Peppe Lab', materials: materials.map((m, i) => ({ id: m.id, label: `Tessuto ${i + 1}`, supplierCode: `PL-${i + 1}` })),
   setup: setup as MockupOption['setup'],

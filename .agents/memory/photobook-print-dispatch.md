@@ -21,6 +21,12 @@ Lo studio usa spesso l’invio diretto dei file al laboratorio senza creare mock
 
 **How to apply:** Conservare un’azione esplicita di invio diretto e non convertire le spedizioni generiche in fotolibri. Verificare il percorso senza mockup oltre a quello dei fotolibri collegati.
 
+I file di produzione possono essere caricati direttamente nella cartella Drive: un problema nell’allegato automatico del mockup deve offrire un avviso e una conferma esplicita dello studio, non imporre il ricaricamento.
+
+**Why:** Lo studio prepara talvolta gli originali fuori dal flusso automatico e vuole inviare il collegamento già pronto al laboratorio.
+
+**How to apply:** La conferma riguarda gli allegati del mockup, non autorizza pagine mancanti o obsolete, trasferimenti in corso o un invio a un lavoro diverso. I fotolibri autonomi restano validi senza un lavoro fittizio.
+
 Una conferma esplicita di invio esterno dello studio vale come invio manuale, non come email spedita dalla piattaforma. Non inventare la data effettiva né una scadenza Drive quando non sono note.
 
 **Why:** Lo studio può sostituire manualmente i file e contattare il laboratorio fuori dalla piattaforma; il vecchio inventario non giustifica un nuovo invio e una scadenza automatica rischia di eliminare materiali ancora necessari.

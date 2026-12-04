@@ -83,11 +83,17 @@ export async function photobookShipmentReadiness(
   if (!shipment.photobookId) {
     return transfer ? 'Fotolibro di origine non trovato.' : null; // Valid legacy mockup-only shipment.
   }
-  const comparison = await comparePhotobookShipmentPages(tx, db, shipment);
+  let comparison: Awaited<ReturnType<typeof comparePhotobookShipmentPages>>;
+  try {
+    comparison = await comparePhotobookShipmentPages(tx, db, shipment);
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.startsWith('Numerazione pagine non valida')) throw error;
+    return 'Una pagina non ha il file originale oppure la numerazione non è valida. Verifica le pagine prima di inviare.';
+  }
   const bookDoc = await tx.get(db.collection('photobooks').doc(shipment.photobookId));
   if (!bookDoc.exists) return transfer ? 'Fotolibro di origine non trovato.' : null;
   const book = bookDoc.data();
-  if (allowManualDriveFiles && book.jobId !== shipment.jobId) {
+  if (allowManualDriveFiles && (book.jobId || null) !== (shipment.jobId || null)) {
     return 'Il fotolibro non corrisponde al lavoro della spedizione.';
   }
   const version = shipment.photobookVersion ?? book.currentVersion;
