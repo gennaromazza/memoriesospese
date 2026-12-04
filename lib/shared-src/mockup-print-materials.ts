@@ -20,6 +20,8 @@ export function mockupPrintMaterials(configuration: MockupConfiguration, option?
       add(configuration.coverEngraving.assetId, 'Grafica incisione copertina', 'graphic');
     }
     if (configuration.glassEngraving?.mode === 'graphic') add(configuration.glassEngraving.assetId, 'Grafica incisione plexiglass', 'graphic');
+  } else if (configuration.modelId === 'respiro') {
+    add(configuration.coverPhotoAssetId, 'Foto finestra copertina');
   } else {
     if (configuration.coverLayout !== 'plaque') add(configuration.photoAssetId, 'Foto copertina album');
     if ('backCover' in configuration && configuration.backCover === 'photo') {

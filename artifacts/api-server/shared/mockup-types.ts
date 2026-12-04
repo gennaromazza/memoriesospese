@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BOX_MOCKUP_MODEL, IMAGEBOX_MOCKUP_MODEL, MOCKUP_MODEL, PLAZA_MOCKUP_MODEL, ROTATING_MOCKUP_MODEL } from './mockup-catalog';
+import { BOX_MOCKUP_MODEL, IMAGEBOX_MOCKUP_MODEL, MOCKUP_MODEL, PLAZA_MOCKUP_MODEL, RESPIRO_BAND_COLORS, RESPIRO_FORMATS, RESPIRO_MOCKUP_MODEL, RESPIRO_SPINE_TEXT_MAX, ROTATING_MOCKUP_MODEL } from './mockup-catalog';
 import type { MockupOffer, MockupOfferMode, MockupOption, MockupSelection, MockupStatus } from './mockup-workflow';
 
 const isCatalogMaterial = (variants: readonly { readonly id: string; readonly appearanceRevision: number }[], materialId: string, appearanceRevision: number) =>
@@ -116,7 +116,22 @@ const imageBoxConfigurationSchema = z.object({
   .refine(c => c.coverLayout === 'plaque' || !!c.coverPhotoAssetId, 'Seleziona una foto per la copertina')
   .refine(c => c.coverLayout !== 'plaque' || !!c.coverEngraving, 'Scrivi il testo da incidere sulla placchetta')
   .refine(c => ['plaque', 'split-photo-fabric'].includes(c.coverLayout) || !c.coverEngraving, 'Questa copertina non prevede incisioni');
-export const mockupConfigurationSchema = z.union([custodiaConfigurationSchema, rotatingConfigurationSchema, rotatingPlexConfigurationSchema, rotatingMonogramConfigurationSchema, rotatingBoxConfigurationSchema, plazaConfigurationSchema, boxConfigurationSchema, imageBoxConfigurationSchema]);
+// Respiro: `coverPhotoAssetId` è la foto nella finestra della copertina (obbligatoria); `materialId` il tessuto
+// della copertina, `spineMaterialId` quello del dorso con la frase `spineText` (una riga, in corsivo).
+// Cornice e supporto sono sempre bianchi; la fascia ha solo tre colori. Il formato lo decide lo studio.
+const respiroConfigurationSchema = z.object({
+  modelId: z.literal(RESPIRO_MOCKUP_MODEL.id), assetRevision: z.literal(1),
+  materialId: z.string(), appearanceRevision: z.number().int(),
+  spineMaterialId: z.string(), spineAppearanceRevision: z.number().int(),
+  bandColor: z.enum(RESPIRO_BAND_COLORS),
+  format: z.object({ w: z.number(), h: z.number() }).strict()
+    .refine(f => RESPIRO_FORMATS.some(x => x.w === f.w && x.h === f.h), 'Formato Respiro non disponibile'),
+  coverPhotoAssetId: z.string({ required_error: 'Seleziona la foto della copertina', invalid_type_error: 'Seleziona la foto della copertina' }).uuid(),
+  spineText: z.string().trim().min(1, 'Scrivi la frase del dorso').max(RESPIRO_SPINE_TEXT_MAX).refine(t => !t.includes('\n'), 'La frase del dorso sta su una riga'),
+}).strict()
+  .refine(c => isCatalogMaterial(RESPIRO_MOCKUP_MODEL.variants, c.materialId, c.appearanceRevision), 'Revisione del tessuto della copertina non disponibile')
+  .refine(c => isCatalogMaterial(RESPIRO_MOCKUP_MODEL.variants, c.spineMaterialId, c.spineAppearanceRevision), 'Revisione del tessuto del dorso non disponibile');
+export const mockupConfigurationSchema = z.union([custodiaConfigurationSchema, rotatingConfigurationSchema, rotatingPlexConfigurationSchema, rotatingMonogramConfigurationSchema, rotatingBoxConfigurationSchema, plazaConfigurationSchema, boxConfigurationSchema, imageBoxConfigurationSchema, respiroConfigurationSchema]);
 
 export type MockupConfiguration = z.infer<typeof mockupConfigurationSchema>;
 
@@ -127,7 +142,7 @@ export function mockupGraphicAssetIds(configuration: MockupConfiguration): strin
 }
 /** Tutte le foto e le grafiche del fotolibro usate dalla configurazione. */
 export function mockupAssetIds(configuration: MockupConfiguration): string[] {
-  const ids: (string | null | undefined)[] = [configuration.photoAssetId];
+  const ids: (string | null | undefined)[] = ['photoAssetId' in configuration ? configuration.photoAssetId : null];
   if ('backPhotoAssetId' in configuration) ids.push(configuration.backPhotoAssetId);
   if ('lidPhotoAssetId' in configuration) ids.push(configuration.lidPhotoAssetId);
   if ('coverPhotoAssetId' in configuration) ids.push(configuration.coverPhotoAssetId);

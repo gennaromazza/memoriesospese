@@ -1,5 +1,5 @@
 import type { MockupConfiguration } from '@shared/mockup-types';
-import { BOX_MOCKUP_MODEL, IMAGEBOX_MOCKUP_MODEL, MOCKUP_RENDERERS, PLAZA_MOCKUP_MODEL, ROTATING_MOCKUP_MODEL } from '@shared/mockup-catalog';
+import { BOX_MOCKUP_MODEL, IMAGEBOX_MOCKUP_MODEL, MOCKUP_RENDERERS, PLAZA_MOCKUP_MODEL, RESPIRO_MOCKUP_MODEL, ROTATING_MOCKUP_MODEL } from '@shared/mockup-catalog';
 import type { MockupOption } from '@shared/mockup-workflow';
 
 export interface RendererRecoveryChoice {
@@ -37,6 +37,9 @@ function recoveryCompatibility(source: ConfigurationRecord, targetRendererId: st
   const targetIsBox = isBoxRenderer(targetRendererId);
   const sourceIsRotating = isRotatingRenderer(sourceRendererId);
   const targetIsRotating = isRotatingRenderer(targetRendererId);
+  // Respiro è una famiglia a sé: la foto è nella finestra e il tessuto principale è quello della copertina.
+  const sourceIsRespiro = sourceRendererId === RESPIRO_MOCKUP_MODEL.id;
+  const targetIsRespiro = targetRendererId === RESPIRO_MOCKUP_MODEL.id;
   const sameProductFamily = sourceRendererId === targetRendererId
     || sourceIsBox && targetIsBox
     || sourceIsRotating && targetIsRotating;
@@ -121,7 +124,7 @@ function recoveryCompatibility(source: ConfigurationRecord, targetRendererId: st
       : field === 'backPhotoAssetId'
         ? sourceIsRotating && targetIsRotating
         : (field === 'lidPhotoAssetId' || field === 'coverPhotoAssetId')
-          ? sourceIsBox && targetIsBox
+          ? sourceIsBox && targetIsBox || sourceIsRespiro && targetIsRespiro
           : false;
     if (canReuse) {
       transferablePhotoFields.add(field);
@@ -145,11 +148,18 @@ function recoveryCompatibility(source: ConfigurationRecord, targetRendererId: st
   }
   if (hasValue(source, 'format')) {
     const assignedFormat = option.setup?.format;
-    if (targetIsBox && assignedFormat && JSON.stringify(source.format) === JSON.stringify(assignedFormat)) {
+    if ((targetIsBox || targetIsRespiro) && assignedFormat && JSON.stringify(source.format) === JSON.stringify(assignedFormat)) {
       reusable.add('format');
     } else {
       addIncompatible('format', 'Formato', 'Il formato del modello precedente non è applicabile: conferma quello definito per il nuovo modello.');
     }
+  }
+
+  for (const [field, id, label] of [['spineMaterialId', 'spine-material', 'Tessuto del dorso'], ['bandColor', 'band-color', 'Colore della fascia'], ['spineText', 'spine-text', 'Frase sul dorso']] as const) {
+    if (!hasValue(source, field)) continue;
+    const fits = field !== 'spineMaterialId' || option.materials.some(material => material.id === source.spineMaterialId);
+    if (sourceIsRespiro && targetIsRespiro && fits) reusable.add(id);
+    else addIncompatible(id, label, 'Il nuovo modello non ha questa scelta: controlla le sue impostazioni.');
   }
 
   return { reusable, incompatible, transferablePhotoFields, targetRenderer };
@@ -173,6 +183,8 @@ export function planMockupRendererRecovery(
     format: 'Formato',
     coverEngraving: 'Incisione sulla copertina',
     glassEngraving: 'Incisione sul plexiglass',
+    'band-color': 'Colore della fascia',
+    'spine-text': 'Frase sul dorso',
   };
   const friendlyReusable = [...reusable]
     .filter(id => !id.startsWith('photo:') && id !== 'inscriptions-label')
@@ -184,6 +196,7 @@ export function planMockupRendererRecovery(
       }
       if (id === 'material') return `Rivestimento: ${option.materials.find(material => material.id === source.materialId)?.label || 'scelta precedente'}`;
       if (id === 'album-material') return `Tessuto album: ${option.materials.find(material => material.id === source.albumMaterialId)?.label || 'scelta precedente'}`;
+      if (id === 'spine-material') return `Tessuto del dorso: ${option.materials.find(material => material.id === source.spineMaterialId)?.label || 'scelta precedente'}`;
       if (id === 'inner-material') return `Rivestimento interno: ${option.materials.find(material => material.id === source.innerMaterialId)?.label || 'scelta precedente'}`;
       return labels[id] || id;
     });
@@ -252,6 +265,13 @@ export function reuseCompatibleMockupChoices(
   if (compatibility.reusable.has('frame-finish')) copy('frameFinish');
   if (compatibility.reusable.has('back-cover')) copy('backCover');
   if (compatibility.reusable.has('led')) copy('ledEnabled');
+  if (compatibility.reusable.has('spine-material')) {
+    copy('spineMaterialId');
+    const variant = MOCKUP_RENDERERS.find(renderer => renderer.id === targetRendererId)?.variants.find(item => item.id === source.spineMaterialId);
+    if (variant && Object.prototype.hasOwnProperty.call(result, 'spineAppearanceRevision')) result.spineAppearanceRevision = variant.appearanceRevision;
+  }
+  if (compatibility.reusable.has('band-color')) copy('bandColor');
+  if (compatibility.reusable.has('spine-text')) copy('spineText');
 
   for (const field of compatibility.transferablePhotoFields) copy(field);
   if (compatibility.transferablePhotoFields.has('photoAssetId')) copy('crop');

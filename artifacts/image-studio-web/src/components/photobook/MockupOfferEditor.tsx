@@ -4,7 +4,7 @@ import { getAllLabs } from "@/lib/labs";
 import { Button } from "@/components/ui/button";
 import { BOX_FORMAT_MAX_CM, BOX_FORMAT_MIN_CM, mockupBoxSetupSchema, visibleCatalogForLab } from "@shared/mockup-workflow";
 import type { MockupBoxSetup, MockupModelSetup } from "@shared/mockup-workflow";
-import { IMAGEBOX_FORMATS } from "@shared/mockup-catalog";
+import { IMAGEBOX_FORMATS, RESPIRO_FORMATS } from "@shared/mockup-catalog";
 import type {
   LabMockupCatalog,
   MockupOffer,
@@ -68,7 +68,11 @@ function computeDefaultMode(
 }
 
 const BOX_RENDERER = "scatola-cornice";
-const IMAGEBOX_RENDERER = "imagebox";
+// ImageBox e Respiro: lo studio sceglie solo il formato, tra quelli del modello (Respiro solo orizzontale).
+const FORMAT_RENDERERS: Record<string, { name: string; formats: readonly { w: number; h: number }[] }> = {
+  imagebox: { name: "dell’ImageBox", formats: IMAGEBOX_FORMATS },
+  respiro: { name: "del Respiro", formats: RESPIRO_FORMATS },
+};
 interface BoxDraft { w: string; h: string; mode: MockupBoxSetup["cover"]["mode"]; graphicAssetId?: string; graphicName?: string }
 const boxDraftOf = (setup?: MockupModelSetup): BoxDraft => {
   const cover = setup && "cover" in setup ? setup.cover : undefined;
@@ -77,7 +81,6 @@ const boxDraftOf = (setup?: MockupModelSetup): BoxDraft => {
     mode: cover?.mode ?? "photo", graphicAssetId: cover?.graphicAssetId, graphicName: cover?.graphicAssetId ? "Grafica già caricata" : undefined,
   };
 };
-// ImageBox: lo studio sceglie solo il formato, tra quelli del laboratorio.
 const formatKey = (f: { w: number; h: number }) => `${f.w}x${f.h}`;
 const DEFAULT_IMAGEBOX_FORMAT = "30x20";
 const COVER_MODES: { id: BoxDraft["mode"]; label: string; hint: string }[] = [
@@ -168,18 +171,21 @@ export default function MockupOfferEditor({
     () => new Set(choices.flatMap((l) => l.models.filter((m) => m.rendererId === BOX_RENDERER).map((m) => `${l.id}/${m.id}`))),
     [choices],
   );
+  // Modelli con formato a scelta dello studio: chiave dell'opzione → renderer.
   const imageBoxKeys = useMemo(
-    () => new Set(choices.flatMap((l) => l.models.filter((m) => m.rendererId === IMAGEBOX_RENDERER).map((m) => `${l.id}/${m.id}`))),
+    () => new Map(choices.flatMap((l) => l.models.filter((m) => !!m.rendererId && m.rendererId in FORMAT_RENDERERS).map((m) => [`${l.id}/${m.id}` as string, FORMAT_RENDERERS[m.rendererId!]] as const))),
     [choices],
   );
   const imageBoxFormat = (key: string) => {
     const saved = offer?.options.find((o) => `${o.labId}/${o.id}` === key)?.setup;
-    return imageBoxFormats[key] ?? (saved ? formatKey(saved.format) : DEFAULT_IMAGEBOX_FORMAT);
+    const fallback = saved && imageBoxKeys.get(key)?.formats.some((f) => formatKey(f) === formatKey(saved.format)) ? formatKey(saved.format) : DEFAULT_IMAGEBOX_FORMAT;
+    return imageBoxFormats[key] ?? fallback;
   };
   function setupFor(key: string): { setup?: MockupModelSetup; error?: string } {
-    if (imageBoxKeys.has(key)) {
-      const format = IMAGEBOX_FORMATS.find((f) => formatKey(f) === imageBoxFormat(key));
-      return format ? { setup: { format: { w: format.w, h: format.h } } } : { error: "Scegli il formato dell’ImageBox." };
+    const formatModel = imageBoxKeys.get(key);
+    if (formatModel) {
+      const format = formatModel.formats.find((f) => formatKey(f) === imageBoxFormat(key));
+      return format ? { setup: { format: { w: format.w, h: format.h } } } : { error: `Scegli il formato ${formatModel.name}.` };
     }
     if (!boxKeys.has(key)) return {};
     const d = boxDraft(key);
@@ -449,14 +455,14 @@ export default function MockupOfferEditor({
                     <fieldset className="ml-5 rounded border p-3 space-y-2 bg-muted/30" data-testid="imagebox-setup">
                       <legend className="text-sm font-medium px-1">Formato dell’album (lo decidi tu, il cliente non lo cambia)</legend>
                       <div className="grid grid-cols-2 gap-2">
-                        {IMAGEBOX_FORMATS.map((f) => (
+                        {imageBoxKeys.get(key)!.formats.map((f) => (
                           <label key={formatKey(f)} className="flex items-center gap-2 rounded border bg-background p-2 text-sm min-h-11">
                             <input type="radio" name={`imagebox-format-${key}`} checked={imageBoxFormat(key) === formatKey(f)} onChange={() => setImageBoxFormats((prev) => ({ ...prev, [key]: formatKey(f) }))} />
                             {f.w} × {f.h} cm <span className="text-muted-foreground">{f.w > f.h ? "orizzontale" : "verticale"}</span>
                           </label>
                         ))}
                       </div>
-                      <p className="text-xs text-muted-foreground">Le grafiche da incidere le carichi nella bozza, solo se prepari tu il mockup.</p>
+                      {model.rendererId === "imagebox" && <p className="text-xs text-muted-foreground">Le grafiche da incidere le carichi nella bozza, solo se prepari tu il mockup.</p>}
                     </fieldset>
                   )}
                   {isChecked && boxKeys.has(key) && (() => {

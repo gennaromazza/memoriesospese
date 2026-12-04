@@ -1,4 +1,4 @@
-import { BOX_MOCKUP_MODEL, IMAGEBOX_MOCKUP_MODEL } from '@shared/mockup-catalog';
+import { BOX_MOCKUP_MODEL, IMAGEBOX_MOCKUP_MODEL, RESPIRO_MOCKUP_MODEL } from '@shared/mockup-catalog';
 import type { MockupConfiguration } from '@shared/mockup-types';
 
 export type MockupPhotoTarget = 'front' | 'back';
@@ -91,7 +91,7 @@ export function hasSavedMockupPhotos(configuration: MockupConfiguration) {
   if (configuration.modelId === BOX_MOCKUP_MODEL.id) {
     return !!(configuration.photoAssetId || configuration.lidPhotoAssetId || configuration.coverPhotoAssetId);
   }
-  if (configuration.modelId === IMAGEBOX_MOCKUP_MODEL.id) return true;
+  if (configuration.modelId === IMAGEBOX_MOCKUP_MODEL.id || configuration.modelId === RESPIRO_MOCKUP_MODEL.id) return true;
 
   return !!(
     configuration.photoAssetId
@@ -151,6 +151,10 @@ export async function loadSavedMockupPhotosPartial(
     ]);
     return { assets: { boxPhotos: { base, lid, cover } }, failures };
   }
+  if (configuration.modelId === RESPIRO_MOCKUP_MODEL.id) {
+    const cover = await get(configuration.coverPhotoAssetId, boxPhotoName, 'cover');
+    return { assets: { boxPhotos: { cover } }, failures };
+  }
   if (configuration.modelId === IMAGEBOX_MOCKUP_MODEL.id) {
     const graphicId = (e: typeof configuration.coverEngraving | typeof configuration.glassEngraving) => e?.mode === 'graphic' ? e.assetId : null;
     const [base, cover, coverGraphic, glassGraphic] = await Promise.all([
@@ -183,6 +187,10 @@ export function replaceMockupPhotoReference(
           : null;
     if (!field) throw new Error(`Lo slot ${slot} non appartiene a questo modello`);
     return { ...configuration, [field]: photoId };
+  }
+  if (configuration.modelId === RESPIRO_MOCKUP_MODEL.id) {
+    if (slot === 'cover') return { ...configuration, coverPhotoAssetId: photoId };
+    throw new Error(`Lo slot ${slot} non appartiene a questo modello`);
   }
   if (configuration.modelId === IMAGEBOX_MOCKUP_MODEL.id) {
     if (slot === 'base') return { ...configuration, photoAssetId: photoId };

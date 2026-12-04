@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><title>Host di prova Respiro</title></head>
+<body style="margin:0">
+<!-- Fa la parte della piattaforma: stesso canale e stessa origine del componente PhotobookMockup. -->
+<iframe id="viewer" style="border:0;width:var(--w,1200px);height:var(--h,800px)"></iframe>
+<script>
+  window.messages = [];
+  window.addEventListener('message', event => {
+    if (event.origin === location.origin && event.data?.channel === 'memorie-mockup-v1') window.messages.push(event.data);
+  });
+  window.sendToViewer = data => document.getElementById('viewer').contentWindow.postMessage({channel: 'memorie-mockup-v1', ...data}, location.origin);
+  const size = new URLSearchParams(location.search);
+  if (size.get('w')) document.documentElement.style.setProperty('--w', size.get('w') + 'px');
+  if (size.get('h')) document.documentElement.style.setProperty('--h', size.get('h') + 'px');
+  document.getElementById('viewer').src = '/mockups/respiro-v1/index.html';
+</script>
+</body></html>
