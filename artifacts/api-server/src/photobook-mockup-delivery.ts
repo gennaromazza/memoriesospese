@@ -8,7 +8,9 @@ import type { SavedMockup } from '../shared/mockup-types.js';
 import { buildMockupPackage, MOCKUP_PACKAGE_VERSION, type MockupPackageFile } from './photobook-mockup-package.js';
 import { permitsMockupAttachmentState, permitsMockupDeliveryRecovery } from './photobook-delivery-recovery.js';
 
-export class MockupDeliveryError extends Error { constructor(public status: number, message: string) { super(message); } }
+export class MockupDeliveryError extends Error {
+  constructor(public status: number, message: string, public code?: string) { super(message); }
+}
 
 type FileState = 'pending' | 'uploading' | 'uploaded' | 'found' | 'missing' | 'ambiguous';
 type FileProgress = { name: string; size: number; sha256: string; status: FileState; driveFileId?: string; message?: string };
@@ -260,7 +262,13 @@ export async function attachConfirmedMockup(book: DocumentSnapshot, version: num
     const shipmentRef = db.collection('labShipments').doc(shipmentId);
     const shipmentDoc = await tx.get(shipmentRef);
     const shipment = shipmentDoc.data();
-    if (!shipmentDoc.exists || shipment!.sourceType !== 'photobook' || shipment!.photobookId !== book.id || shipment!.jobId !== fresh.data()!.jobId || shipment!.labId !== saved.option.labId) throw new MockupDeliveryError(409, 'La spedizione deve appartenere a questo lavoro, fotolibro e laboratorio del mockup');
+    if (!shipmentDoc.exists || shipment!.sourceType !== 'photobook' || shipment!.photobookId !== book.id || shipment!.jobId !== fresh.data()!.jobId || shipment!.labId !== saved.option.labId) {
+      throw new MockupDeliveryError(
+        409,
+        'La spedizione deve appartenere a questo lavoro, fotolibro e laboratorio del mockup',
+        'MOCKUP_SHIPMENT_MISMATCH',
+      );
+    }
     if (previous.data()?.status === 'attached' && previous.data()?.shipmentId === shipmentId && previous.data()?.packageVersion === MOCKUP_PACKAGE_VERSION) return { done: true as const, attachment: previous.data()! };
     const retryPreflight = previous.data()?.status === 'needs_review' && previous.data()?.driveAttempted === false && previous.data()?.shipmentId === shipmentId;
     const upgradeLegacy = previous.data()?.status === 'attached' && previous.data()?.shipmentId === shipmentId;

@@ -1063,9 +1063,11 @@ router.post('/lab-shipments/:id/send', authenticateFirebase, requireAdmin, async
   let emailAttempted = false;
   let emailPersisted = false;
   let dispatchOperation: ReturnType<typeof watchPhotobookOperation> | undefined;
+  let verifiedPhotobookPageCount = 0;
   try {
     const { id } = req.params;
     const { labId: labIdFromBody } = req.body;
+    const allowManualDriveFiles = req.body?.allowManualDriveFiles === true;
 
     const shipmentDoc = await db.collection('labShipments').doc(id).get();
     if (!shipmentDoc.exists) {
@@ -1077,13 +1079,20 @@ router.post('/lab-shipments/:id/send', authenticateFirebase, requireAdmin, async
 
     if (shipment.sourceType === 'photobook') {
       if (shipment.pageTransfer?.status === 'running') return res.status(409).json({ error: 'Attendi il completamento del trasferimento delle pagine.' });
-      // This also upgrades an older HTML-only attachment. No email is attempted
-      // until the confirmed report AND every referenced material are registered.
-      if (shipment.photobookId) {
+      // Normally attach the confirmed mockup package before emailing. If the
+      // operator explicitly confirmed that the production files are already in
+      // Drive, do not rewrite that folder to repair a mismatched mockup link.
+      if (shipment.photobookId && !allowManualDriveFiles) {
         const { ensureConfirmedMockupAttached } = await import('./photobook-mockup-delivery.js');
         try {
           await ensureConfirmedMockupAttached(await db.collection('photobooks').doc(shipment.photobookId).get());
         } catch (error: any) {
+          if (error.code === 'MOCKUP_SHIPMENT_MISMATCH') {
+            return res.status(409).json({
+              code: 'MANUAL_DRIVE_FILES_CONFIRMATION_REQUIRED',
+              error: 'Il mockup non può essere allegato automaticamente a questa spedizione. Verifica che i file corretti siano nella cartella Drive prima di inviare il link.',
+            });
+          }
           return res.status(error.status || 409).json({ error: `Completa gli allegati del mockup prima dell’email: ${error.message}` });
         }
       }
@@ -1094,7 +1103,7 @@ router.post('/lab-shipments/:id/send', authenticateFirebase, requireAdmin, async
         const fresh = await tx.get(ref);
         const data = fresh.data();
         if (!data || data.mockupDispatching || ['uploading', 'needs_review'].includes(data.mockupTransfer?.status) || (data.mockupSnapshot && (labIdFromBody || data.labId) !== data.mockupSnapshot.labId)) return false;
-        readinessError = await photobookShipmentReadiness(tx, db, data);
+        readinessError = await photobookShipmentReadiness(tx, db, data, { allowManualDriveFiles });
         if (readinessError) return false;
         tx.update(ref, { mockupDispatching: true, photobookDispatchUncertain: false, photobookDispatch: operation });
         return true;
@@ -1109,7 +1118,8 @@ router.post('/lab-shipments/:id/send', authenticateFirebase, requireAdmin, async
         if (!freshShipment) throw new Error('Spedizione non più disponibile.');
         const comparison = await comparePhotobookShipmentPages({ get: (ref: any) => ref.get() }, db, freshShipment);
         try {
-          await verifyPhotobookDrivePages(freshShipment.driveFolderId, comparison.pages, storage.bucket());
+          const verifiedPages = await verifyPhotobookDrivePages(freshShipment.driveFolderId, comparison.pages, storage.bucket());
+          verifiedPhotobookPageCount = verifiedPages.length;
         } catch (error: any) {
           // Do not rewrite delivered shipments. An unsent transfer is marked
           // incomplete so the existing manual recovery action stays available.
@@ -1188,7 +1198,10 @@ router.post('/lab-shipments/:id/send', authenticateFirebase, requireAdmin, async
       year: 'numeric',
     });
 
-    const numFile = Array.isArray(shipment.files) ? shipment.files.length : 0;
+    const numFile = Math.max(
+      Array.isArray(shipment.files) ? shipment.files.length : 0,
+      allowManualDriveFiles ? verifiedPhotobookPageCount : 0,
+    );
     const photoNotes = Array.isArray(shipment.jobNotesSnapshot?.photoNotes)
       ? shipment.jobNotesSnapshot.photoNotes
       : [];

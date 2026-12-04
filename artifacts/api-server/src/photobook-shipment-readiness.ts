@@ -60,7 +60,13 @@ export async function comparePhotobookShipmentPages(tx: any, db: any, shipment: 
  * Must run inside the dispatch transaction: cleanup and dispatch compete for
  * the same shipment document.
  */
-export async function photobookShipmentReadiness(tx: any, db: any, shipment: any): Promise<string | null> {
+export async function photobookShipmentReadiness(
+  tx: any,
+  db: any,
+  shipment: any,
+  options: { allowManualDriveFiles?: boolean } = {},
+): Promise<string | null> {
+  const allowManualDriveFiles = options.allowManualDriveFiles === true;
   if (shipment.deletedFromDrive) return 'I file della spedizione non sono più disponibili.';
   if (shipment.photobookPageCleanup?.status === 'running') {
     return 'È in corso l’archiviazione delle pagine obsolete. Attendi il completamento.';
@@ -70,7 +76,7 @@ export async function photobookShipmentReadiness(tx: any, db: any, shipment: any
     return 'La sistemazione delle pagine obsolete richiede una verifica. Completa o ripeti l’archiviazione prima di inviare.';
   }
   const transfer = shipment.pageTransfer;
-  if (transfer && (transfer.status !== 'completed' || transfer.failed?.length)) {
+  if (!allowManualDriveFiles && transfer && (transfer.status !== 'completed' || transfer.failed?.length)) {
     return 'Trasferimento pagine incompleto: completa o riprova le pagine mancanti prima di inviare.';
   }
   if (transfer?.instructionsError) return 'Le pagine sono verificate ma le istruzioni sono incomplete. Riprendi la preparazione prima dell’email.';
@@ -81,13 +87,16 @@ export async function photobookShipmentReadiness(tx: any, db: any, shipment: any
   const bookDoc = await tx.get(db.collection('photobooks').doc(shipment.photobookId));
   if (!bookDoc.exists) return transfer ? 'Fotolibro di origine non trovato.' : null;
   const book = bookDoc.data();
+  if (allowManualDriveFiles && book.jobId !== shipment.jobId) {
+    return 'Il fotolibro non corrisponde al lavoro della spedizione.';
+  }
   const version = shipment.photobookVersion ?? book.currentVersion;
   if (version !== book.currentVersion) return 'La spedizione contiene una versione precedente: trasferisci le pagine della versione corrente.';
   const mockup = (await tx.get(bookDoc.ref.collection('mockups').doc(`v${version}`))).data();
   if (mockup && mockup.status !== 'confirmed') {
     return 'Il mockup della versione corrente non è confermato. Salva e conferma la bozza prima di inviare al laboratorio.';
   }
-  if (mockup?.status === 'confirmed') {
+  if (mockup?.status === 'confirmed' && !allowManualDriveFiles) {
     const snapshot = shipment.mockupSnapshot;
     if (shipment.mockupTransfer?.status !== 'attached' || snapshot?.version !== version || snapshot?.revision !== mockup.revision || snapshot?.packageVersion !== 2) {
       return 'Il mockup confermato e tutti i suoi materiali devono essere allegati prima di inviare.';
@@ -103,13 +112,13 @@ export async function photobookShipmentReadiness(tx: any, db: any, shipment: any
   if (!Number.isInteger(expectedCount) || expectedCount < 1 || pages.length !== expectedCount) {
     return 'Le pagine del fotolibro sono mancanti o il conteggio non coincide. Verifica le pagine prima di inviare.';
   }
+  if (comparison.missingPages.some((page: any) => !page.storagePath)) {
+    return 'Una pagina non ha il file originale. Ripristinala prima di inviare.';
+  }
   if (comparison.obsoleteFiles.length) {
     return `La spedizione contiene ${comparison.obsoleteFiles.length} pagine obsolete. Archiviali fuori dalla cartella del laboratorio prima di inviare.`;
   }
-  if (comparison.missingPages.length) {
-    if (comparison.missingPages.some((page: any) => !page.storagePath)) {
-      return 'Una pagina non ha il file originale. Ripristinala prima di inviare.';
-    }
+  if (comparison.missingPages.length && !allowManualDriveFiles) {
     return 'Mancano pagine correnti nella spedizione. Premi “Riprova pagine mancanti” prima di inviare.';
   }
   return null;

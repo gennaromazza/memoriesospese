@@ -103,6 +103,7 @@ export default function LabShipmentItem({
 
   const [selectedLabId, setSelectedLabId] = useState(shipment.labId || "");
   const [uploading, setUploading] = useState(false);
+  const [manualDriveConfirmationRequired, setManualDriveConfirmationRequired] = useState(false);
   const [costoInput, setCostoInput] = useState(
     shipment.costoImporto != null ? String(shipment.costoImporto) : "",
   );
@@ -149,8 +150,10 @@ export default function LabShipmentItem({
   });
 
   const sendMut = useMutation({
-    mutationFn: () => sendShipment(shipment.id, selectedLabId || undefined),
+    mutationFn: (allowManualDriveFiles: boolean) =>
+      sendShipment(shipment.id, selectedLabId || undefined, allowManualDriveFiles),
     onSuccess: (updated) => {
+      setManualDriveConfirmationRequired(false);
       queryClient.setQueryData<LabShipment[]>(queryKey, previous =>
         previous?.map(item => item.id === updated.id ? updated : item),
       );
@@ -162,12 +165,18 @@ export default function LabShipmentItem({
       });
       invalidate();
     },
-    onError: (e: any) =>
+    onError: (e: any, allowManualDriveFiles) => {
+      if (!allowManualDriveFiles && e.code === "MANUAL_DRIVE_FILES_CONFIRMATION_REQUIRED") {
+        setManualDriveConfirmationRequired(true);
+        return;
+      }
+      setManualDriveConfirmationRequired(false);
       toast({
         title: "Errore invio",
         description: e.message,
         variant: "destructive",
-      }),
+      });
+    },
   });
 
   const costMut = useMutation({
@@ -490,12 +499,19 @@ export default function LabShipmentItem({
         )}
 
         {/* Azioni: invio + costo */}
-        <LabSendFeedback shipment={shipment} pending={sendMut.isPending} error={sendMut.error} />
+        <LabSendFeedback
+          shipment={shipment}
+          pending={sendMut.isPending}
+          error={manualDriveConfirmationRequired ? null : sendMut.error}
+          manualDriveConfirmationRequired={manualDriveConfirmationRequired}
+          onConfirmManualDriveFiles={() => sendMut.mutate(true)}
+        />
         <div className="flex flex-col sm:flex-row sm:items-end gap-3 pt-2 border-t border-gray-100">
           {!isExpired && !isManualDispatch && (
             <Button
-              onClick={() => sendMut.mutate()}
-              disabled={!hasFiles || !selectedLabId || sendMut.isPending || uploading || labMut.isPending
+              onClick={() => sendMut.mutate(false)}
+              disabled={(!hasFiles && !(shipment.sourceType === "photobook" && shipment.shareableLink))
+                || !selectedLabId || sendMut.isPending || uploading || labMut.isPending
                 || transferBlocked}
               className="bg-[#8b5a3c] hover:bg-[#6b4a2c] text-white"
               data-testid={`button-send-${shipment.id}`}

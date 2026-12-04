@@ -135,14 +135,18 @@ export async function updateShipment(
 export async function sendShipment(
   id: string,
   labId?: string,
+  allowManualDriveFiles = false,
 ): Promise<LabShipment> {
   try {
     const response = await apiRequest("POST", `/api/lab-shipments/${id}/send`, {
       labId,
+      ...(allowManualDriveFiles ? { allowManualDriveFiles: true } : {}),
     });
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
-      throw new Error(err.error || "Errore invio al laboratorio");
+      throw Object.assign(new Error(err.error || "Errore invio al laboratorio"), {
+        code: typeof err.code === "string" ? err.code : undefined,
+      });
     }
     return await response.json();
   } catch (error) {

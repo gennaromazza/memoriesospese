@@ -41,4 +41,19 @@ describe("laboratory send feedback", () => {
     expect(html).not.toContain("Ultima email inviata");
     expect(html).not.toContain("Invio manuale registrato");
   });
+
+  it("offers a clear Drive check and explicit send action for a manual-file warning", () => {
+    const shipment = { id: "manual-drive", files: [], status: "da_inviare" } as unknown as LabShipment;
+    const html = renderToStaticMarkup(
+      <LabSendFeedback
+        shipment={shipment}
+        pending={false}
+        manualDriveConfirmationRequired
+        onConfirmManualDriveFiles={() => undefined}
+      />,
+    );
+    expect(html).toContain("verifica che contenga tutti i file corretti");
+    expect(html).toContain("Ho verificato Drive: invia il link");
+    expect(html).not.toContain("Invio non confermato");
+  });
 });

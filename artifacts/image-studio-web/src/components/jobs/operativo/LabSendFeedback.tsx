@@ -1,10 +1,21 @@
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { LabShipment } from "@shared/lab-types";
 import { tsToDate } from "@/lib/labShipments";
 import { shipmentHasNewFiles, shipmentHasManualDispatch } from "@/lib/lab-shipment-feedback";
 
-export default function LabSendFeedback({ shipment, pending, error }: {
-  shipment: LabShipment; pending: boolean; error?: Error | null;
+export default function LabSendFeedback({
+  shipment,
+  pending,
+  error,
+  manualDriveConfirmationRequired = false,
+  onConfirmManualDriveFiles,
+}: {
+  shipment: LabShipment;
+  pending: boolean;
+  error?: Error | null;
+  manualDriveConfirmationRequired?: boolean;
+  onConfirmManualDriveFiles?: () => void;
 }) {
   const sentAt = tsToDate(shipment.sentAt);
   const isManualDispatch = shipmentHasManualDispatch(shipment);
@@ -21,6 +32,24 @@ export default function LabSendFeedback({ shipment, pending, error }: {
           <AlertTriangle className="h-4 w-4 shrink-0" />
           Invio non confermato: {error.message}
         </p>
+      )}
+      {manualDriveConfirmationRequired && (
+        <div role="alert" className="space-y-2 rounded border border-amber-300 bg-amber-50 p-3 text-amber-950" data-testid="manual-drive-files-warning">
+          <p>
+            Il mockup non può essere allegato automaticamente a questa spedizione.
+            Apri la cartella Drive e verifica che contenga tutti i file corretti per questo lavoro e per il laboratorio selezionato.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={pending || !onConfirmManualDriveFiles}
+            onClick={onConfirmManualDriveFiles}
+            data-testid="button-confirm-manual-drive-files"
+          >
+            Ho verificato Drive: invia il link
+          </Button>
+        </div>
       )}
       {isManualDispatch && (
         <p className="flex items-start gap-2 rounded border border-green-200 bg-green-50 p-2 text-green-800">

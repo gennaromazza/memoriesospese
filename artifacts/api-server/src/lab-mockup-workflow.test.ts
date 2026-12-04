@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { MOCKUP_MODEL } from '../shared/mockup-catalog';
 import peppeLabCatalog from '../../image-studio-web/public/mockups/custodia-v1/peppe-lab-catalog.json';
-const h = vi.hoisted(() => ({ docs: new Map<string, any>(), sends: 0, failSend: false, sendDelayMs: 0, queue: Promise.resolve() }));
+const h = vi.hoisted(() => ({ docs: new Map<string, any>(), sends: 0, failSend: false, failMockupAttachment: false, sendDelayMs: 0, queue: Promise.resolve() }));
 function ref(path: string): any {
   return { id: path.split('/').pop(), path, collection: (name: string) => collection(`${path}/${name}`), get: async () => { const value = h.docs.get(path); return { exists: !!value, id: path.split('/').pop(), ref: ref(path), data: () => value ? structuredClone(value) : undefined }; }, update: async (data: any) => {
     const value = h.docs.get(path);
@@ -43,11 +43,24 @@ vi.mock('./print-shop/auth.js', () => ({ authenticatePrintShop: (req: any, res: 
 vi.mock('./email-routes.js', () => ({ sendGmailEmail: async () => { h.sends++; if (h.sendDelayMs) await new Promise(resolve => setTimeout(resolve, h.sendDelayMs)); if (h.failSend) throw new Error('Invio incerto'); }, getStudioContactInfo: async () => ({ name: 'Studio', email: 'studio@example.test', phone: '' }), getSiteBaseUrl: () => 'https://example.test' }));
 vi.mock('./google-drive.js', () => ({ findOrCreateLabParentFolder: vi.fn(), createShipmentFolder: vi.fn(), createResumableUploadSession: vi.fn(), deleteDriveFile: vi.fn(), revokeShipmentFolderPermission: vi.fn() }));
 vi.mock('./lab-shipment-instructions.js', () => ({ refreshLabShipmentInstructions: async (r: any) => (await r.get()).data() }));
+vi.mock('./photobook-mockup-delivery.js', () => ({
+  ensureConfirmedMockupAttached: async () => {
+    if (h.failMockupAttachment) {
+      throw Object.assign(
+        new Error('La spedizione deve appartenere a questo lavoro, fotolibro e laboratorio del mockup'),
+        { status: 409, code: 'MOCKUP_SHIPMENT_MISMATCH' },
+      );
+    }
+  },
+}));
+vi.mock('./photobook-drive-copy.js', () => ({
+  verifyPhotobookDrivePages: async (_folderId: string, pages: any[]) => pages,
+}));
 import router from './lab-routes';
 describe('Catalogo laboratori e protezioni spedizione mockup', () => {
   let server: Server; let base: string;
   beforeEach(async () => {
-    h.docs.clear(); h.sends = 0; h.failSend = false; h.sendDelayMs = 0; h.queue = Promise.resolve();
+    h.docs.clear(); h.sends = 0; h.failSend = false; h.failMockupAttachment = false; h.sendDelayMs = 0; h.queue = Promise.resolve();
     h.docs.set('labs/lab', { nome: 'Laboratorio', email: 'lab@example.test', attivo: true });
     h.docs.set('labShipments/shipment', { sourceType: 'photobook', jobId: 'job', labId: 'lab', driveFolderId: 'folder', shareableLink: 'https://drive.google.com/example', status: 'da_inviare', files: [], mockupSnapshot: { labId: 'lab', revision: 3 } });
     h.docs.set('jobs/job', { nomeEvento: 'Lavoro test' });
@@ -138,6 +151,59 @@ describe('Catalogo laboratori e protezioni spedizione mockup', () => {
     expect(h.sends).toBe(1);
     expect(h.docs.get('labShipments/shipment').status).toBe('inviato');
     expect(h.docs.get('labShipments/shipment').mockupDispatching).toBe(false);
+  });
+  it('consente di inviare i file manuali dopo aver avvisato del mockup non collegato', async () => {
+    const shipment = h.docs.get('labShipments/shipment');
+    Object.assign(shipment, {
+      photobookId: 'book',
+      photobookVersion: 1,
+      pageTransfer: { status: 'completed', failed: [] },
+      files: [{ name: 'file-caricato-manualmente.pdf', driveFileId: 'manual-file', kind: 'supplemental' }],
+    });
+    h.docs.set('photobooks/book', {
+      currentVersion: 1,
+      jobId: 'job',
+      versions: [{ version: 1, pageCount: 1 }],
+    });
+    h.docs.set('photobooks/book/mockups/v1', { status: 'confirmed', revision: 2 });
+    h.docs.set('photobookPages/page', {
+      photobookId: 'book', version: 1, pageNumber: 1, storagePath: 'photobooks/book/page.jpg',
+    });
+    h.failMockupAttachment = true;
+
+    const firstAttempt = await request('/lab-shipments/shipment/send', 'POST', {});
+    expect(firstAttempt.status).toBe(409);
+    expect(await firstAttempt.json()).toMatchObject({ code: 'MANUAL_DRIVE_FILES_CONFIRMATION_REQUIRED' });
+    expect(h.sends).toBe(0);
+
+    const confirmedAttempt = await request('/lab-shipments/shipment/send', 'POST', { allowManualDriveFiles: true });
+    expect(confirmedAttempt.status).toBe(200);
+    expect(h.sends).toBe(1);
+    expect(h.docs.get('labShipments/shipment').status).toBe('inviato');
+    expect(h.docs.get('labShipments/shipment').mockupSnapshot).toBeUndefined();
+  });
+  it('non consente la modalità file manuali se il fotolibro appartiene a un altro lavoro', async () => {
+    const shipment = h.docs.get('labShipments/shipment');
+    Object.assign(shipment, {
+      photobookId: 'book',
+      photobookVersion: 1,
+      pageTransfer: { status: 'completed', failed: [] },
+      files: [{ name: 'file-caricato-manualmente.pdf', driveFileId: 'manual-file', kind: 'supplemental' }],
+    });
+    h.docs.set('photobooks/book', {
+      currentVersion: 1,
+      jobId: 'different-job',
+      versions: [{ version: 1, pageCount: 1 }],
+    });
+    h.docs.set('photobooks/book/mockups/v1', { status: 'confirmed', revision: 2 });
+    h.docs.set('photobookPages/page', {
+      photobookId: 'book', version: 1, pageNumber: 1, storagePath: 'photobooks/book/page.jpg',
+    });
+
+    const response = await request('/lab-shipments/shipment/send', 'POST', { allowManualDriveFiles: true });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: 'Il fotolibro non corrisponde al lavoro della spedizione.' });
+    expect(h.sends).toBe(0);
   });
   it('non libera il blocco dopo un errore email potenzialmente post-invio', async () => {
     h.failSend = true;

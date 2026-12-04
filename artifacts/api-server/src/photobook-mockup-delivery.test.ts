@@ -70,6 +70,33 @@ describe('Allegato mockup confermato nella spedizione esistente', () => {
     h.docs.delete('photobooks/book/mockups/v1');
     expect(await readiness()).toBeNull();
   });
+  it('consente la verifica manuale dei file già su Drive senza saltare il controllo dei file originali', async () => {
+    const shipment = h.docs.get('labShipments/shipment');
+    shipment.files = [];
+    expect(await readiness()).toMatch(/mockup confermato/i);
+    expect(await photobookShipmentReadiness(
+      { get: (document: any) => document.get() },
+      {
+        collection: (name: string) => name === 'photobookPages'
+          ? { where: () => ({ where: () => ({ get: async () => ({ docs: [{ id: 'page', data: () => h.docs.get('photobookPages/page') }] }) }) }) }
+          : { doc: (id: string) => ref(`${name}/${id}`) },
+      },
+      shipment,
+      { allowManualDriveFiles: true },
+    )).toBeNull();
+
+    h.docs.get('photobookPages/page').storagePath = '';
+    expect(await photobookShipmentReadiness(
+      { get: (document: any) => document.get() },
+      {
+        collection: (name: string) => name === 'photobookPages'
+          ? { where: () => ({ where: () => ({ get: async () => ({ docs: [{ id: 'page', data: () => h.docs.get('photobookPages/page') }] }) }) }) }
+          : { doc: (id: string) => ref(`${name}/${id}`) },
+      },
+      shipment,
+      { allowManualDriveFiles: true },
+    )).toMatch(/non ha il file originale/i);
+  });
   it('aggiunge il pacchetto a una spedizione già inviata solo con il recupero esplicito', async () => {
     h.docs.get('photobooks/book').locked = true;
     Object.assign(h.docs.get('labShipments/shipment'), { status: 'inviato', sentAt: 'original-send-date' });
