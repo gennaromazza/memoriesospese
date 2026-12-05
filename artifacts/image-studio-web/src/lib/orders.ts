@@ -154,30 +154,19 @@ function ensureProdottiArray(orderData: any): any {
     }
   }
 
-  // Backward compatibility: inizializza transactions array se mancante
-  if (!Array.isArray(result.transactions)) {
+  // An explicit array (including []) is authoritative. An empty history can be
+  // the result of a deliberate payment deletion, even if legacy dates remain.
+  const hasTransactionHistory = Array.isArray(result.transactions);
+  if (!hasTransactionHistory) {
     result.transactions = [];
   }
   
   // ============================================================================
-  // IDEMPOTENT Migration: verifica coerenza tra campi legacy e transactions
-  // Questo previene bug dove acconto/saldo sono impostati ma transactions è vuoto
-  // 
-  // APPROCCIO IDEMPOTENTE: Non usiamo flag in-memory (non persistiti).
-  // Invece, la migration viene eseguita SOLO se:
-  // 1. Ci sono pagamenti legacy (acconto > 0 o dataSaldo)
-  // 2. transactions array è VUOTO
-  // 
-  // Una volta che transactions contiene almeno un elemento, la migration
-  // non verrà più eseguita, garantendo idempotenza senza salvare flag.
+  // Migrate only genuinely legacy documents without a transaction history.
+  // Never reconstruct deleted payments from stale legacy dates or amounts.
   // ============================================================================
   const hasPagamentiLegacy = result.acconto > 0 || result.dataSaldo;
-  const hasTransactions = result.transactions.length > 0;
-  
-  // GUARD: Se transactions ha già elementi, NON eseguire migration
-  // Questo è naturalmente idempotente perché dopo la prima esecuzione
-  // (o dopo qualsiasi pagamento registrato) transactions.length > 0
-  if (hasPagamentiLegacy && !hasTransactions) {
+  if (hasPagamentiLegacy && !hasTransactionHistory) {
     console.warn(`🔄 Migration ordine ${result.id || 'unknown'}: trovato acconto/saldo senza transactions, ricostruisco...`);
     
     // Ricostruisci transactions da legacy fields

@@ -20,6 +20,41 @@ const snapshot = (data: unknown) => ({ id: 'order', exists: () => true, data: ()
 beforeEach(() => { vi.clearAllMocks(); });
 
 describe('riepilogo ordine dopo acconto prenotazione', () => {
+  it('non ricrea il saldo eliminato da una data legacy rimasta nel documento', async () => {
+    const deleted = { ...raw, bookingId: null, totale: 80, saldo: 80,
+      dataSaldo: '2026-12-05T17:00:00Z', metodoPagamentoSaldo: 'contante', emailSaldoInviata: true };
+    mocks.getDoc.mockResolvedValue(snapshot(deleted));
+    mocks.getDocs.mockResolvedValue({ docs: [snapshot(deleted)] });
+    const order = (await getOrderById('order'))!;
+    expect(order.transactions).toEqual([]);
+    expect(getOrderTotals(order)).toMatchObject({ totale: 80, totalePagato: 0, saldoResiduo: 80 });
+    expect((await getAllOrders())[0].transactions).toEqual([]);
+    expect(mocks.apiRequest).not.toHaveBeenCalled();
+  });
+
+  it('non ricrea acconti legacy quando esiste una cronologia esplicitamente vuota', async () => {
+    mocks.getDoc.mockResolvedValue(snapshot({ ...raw, bookingId: null, acconto: 80, dataSaldo: '2026-12-05' }));
+    const order = (await getOrderById('order'))!;
+    expect(order.transactions).toEqual([]);
+    expect(getOrderTotals(order).totalePagato).toBe(0);
+  });
+
+  it('conserva la lettura dei pagamenti realmente legacy senza array transactions', async () => {
+    const { transactions, ...legacy } = { ...raw, bookingId: null, totale: 80, acconto: 40, saldo: 40 };
+    mocks.getDoc.mockResolvedValue(snapshot(legacy));
+    const order = (await getOrderById('order'))!;
+    expect(order.transactions).toHaveLength(1);
+    expect(getOrderTotals(order)).toMatchObject({ totalePagato: 40, saldoResiduo: 40 });
+  });
+
+  it('mostra solo il nuovo acconto da 40 anche se rimane la vecchia data saldo', async () => {
+    mocks.getDoc.mockResolvedValue(snapshot({ ...raw, bookingId: null, totale: 80, acconto: 40, saldo: 40,
+      dataSaldo: '2026-12-05', transactions: [{ tipo: 'acconto', importo: 40, metodo: 'contante' }] }));
+    const order = (await getOrderById('order'))!;
+    expect(order.transactions).toHaveLength(1);
+    expect(getOrderTotals(order)).toMatchObject({ totalePagato: 40, saldoResiduo: 40 });
+  });
+
   it('rilegge l’ordine riconciliato prima di mostrare pagato e saldo', async () => {
     mocks.getDocs.mockResolvedValueOnce({ docs: [snapshot(raw)] }).mockResolvedValueOnce({ docs: [snapshot(credited)] });
     mocks.apiRequest.mockResolvedValue(Response.json({ updated: 1 }));

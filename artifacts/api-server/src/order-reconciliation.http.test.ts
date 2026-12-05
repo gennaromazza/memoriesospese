@@ -183,6 +183,23 @@ describe('registrazione pagamenti sugli ordini: atomica e idempotente', () => {
     expect(cash()).toHaveLength(0);
   });
 
+  it('storna il saldo da 80 e registra 40 di acconto con 40 residui senza duplicare la cassa', async () => {
+    seedOrder({ totale: 80, saldo: 80, dataSaldo: '2026-12-05T17:00:00Z' });
+    expect((await pay({ tipo: 'saldo', requestId: 'full-80-payment' })).status).toBe(200);
+    expect(cash()).toHaveLength(1);
+    const response = await request({ transactionIndex: 0, expectedImporto: 80, expectedTipo: 'saldo' }, 'admin', '/api/orders/plain/delete-payment');
+    expect(response.status).toBe(200);
+    expect(store.value('orders/plain')).toMatchObject({ acconto: 0, saldo: 80, transactions: [] });
+    expect(cash()).toHaveLength(0);
+    expect((await pay({ importo: 40, requestId: 'correct-40-payment' })).status).toBe(200);
+    expect(store.value('orders/plain')).toMatchObject({
+      acconto: 40, saldo: 40, transactions: [{ tipo: 'acconto', importo: 40 }],
+    });
+    expect(cash()).toHaveLength(1);
+    expect(cash()[0].importo).toBe(40);
+    expect(boundary.sendEmail).not.toHaveBeenCalled();
+  });
+
   it('non elimina se la riga e\' cambiata nel frattempo', async () => {
     seedOrder();
     await pay({ requestId: 'req-pay-0008' });
