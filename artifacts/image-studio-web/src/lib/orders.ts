@@ -460,9 +460,9 @@ export async function createOrder(data: InsertOrder): Promise<string> {
     ...(item.isBundle && item.bundleItems ? {
       isBundle: true,
       bundleItems: item.bundleItems,
-      ...(item.fotoCondivise ? {
-        fotoCondivise: true,
-        prodottoSorgenteFotoId: item.prodottoSorgenteFotoId,
+      ...(typeof item.fotoCondivise === "boolean" ? {
+        fotoCondivise: item.fotoCondivise,
+        ...(item.prodottoSorgenteFotoId ? { prodottoSorgenteFotoId: item.prodottoSorgenteFotoId } : {}),
       } : {}),
     } : {}),
   }));

@@ -15,6 +15,7 @@ import {
 } from "@/lib/orders";
 import { getAllBookings } from "@/lib/bookings";
 import { getActiveProducts } from "@/lib/products";
+import { getOrderPhotoSummary } from "@/lib/order-photo-summary";
 import type {
   Order,
   Booking,
@@ -674,27 +675,16 @@ export function OrdersManager({
           : "";
       const bundleLabel = isBundle ? " 📦" : "";
 
-      // Calcola foto totali: per bundle somma bundleItems, altrimenti usa prodottoNumeroFoto
-      const totalPhotos =
-        isBundle && p.bundleItems
-          ? p.bundleItems.reduce(
-              (sum: number, bi: any) =>
-                sum + (bi.numeroFoto || 0) * (bi.quantita || 1),
-              0,
-            )
-          : p.prodottoNumeroFoto || 0;
-      const photoLabel = totalPhotos > 0 ? ` (${totalPhotos} foto)` : "";
+      const photoSummary = getOrderPhotoSummary(p, products);
+      const { photoLabel } = photoSummary;
 
       message += `${i + 1}. ${p.prodottoNome}${bundleLabel}${customLabel}${photoLabel}\n`;
       message += `   ${p.quantita}x ${formatCurrency(p.prodottoPrezzo)} = ${formatCurrency(subtotale)}\n`;
 
       // Se è un bundle, elenca i prodotti inclusi
       if (isBundle && p.bundleItems) {
-        p.bundleItems.forEach((item: any) => {
-          const itemPhotos =
-            item.numeroFoto > 0
-              ? ` (${item.numeroFoto * item.quantita} foto)`
-              : "";
+        p.bundleItems.forEach((item, index) => {
+          const itemPhotos = photoSummary.componentPhotoLabel(index);
           message += `   └ ${item.prodottoNome}${item.quantita > 1 ? ` x${item.quantita}` : ""}${itemPhotos}\n`;
         });
       }
@@ -1078,14 +1068,7 @@ export function OrdersManager({
                       prodotto.isBundle &&
                       prodotto.bundleItems &&
                       prodotto.bundleItems.length > 0;
-                    const totalPhotos =
-                      isBundle && prodotto.bundleItems
-                        ? prodotto.bundleItems.reduce(
-                            (sum: number, bi: any) =>
-                              sum + (bi.numeroFoto || 0) * (bi.quantita || 1),
-                            0,
-                          )
-                        : prodotto.prodottoNumeroFoto || 0;
+                    const { totalPhotos } = getOrderPhotoSummary(prodotto, products);
 
                     return (
                       <Card key={index} className="p-3">

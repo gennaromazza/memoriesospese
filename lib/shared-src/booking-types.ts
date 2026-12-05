@@ -312,6 +312,7 @@ export interface InsertBooking {
  * Bundle Item - Prodotto incluso in un bundle
  */
 export interface BundleItemSnapshot {
+  prodottoId?: string;
   prodottoNome: string;
   quantita: number;
   numeroFoto: number;

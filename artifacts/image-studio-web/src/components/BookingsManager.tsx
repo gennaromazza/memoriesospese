@@ -64,6 +64,7 @@ import {
 } from "@/lib/orders";
 import EditOrderModal from "@/components/EditOrderModal";
 import { getActiveProducts } from "@/lib/products";
+import { getOrderPhotoSummary } from "@/lib/order-photo-summary";
 import { getActiveProductCategories } from "@/lib/product-categories";
 import ProductSelector from "@/components/ProductSelector";
 import { GalleryService, type Gallery } from "@/lib/galleries";
@@ -1712,25 +1713,15 @@ export default function BookingsManager({
         const bundleIcon = isBundle ? " 📦" : "";
         const quantitaLabel = p.quantita > 1 ? ` x${p.quantita}` : "";
 
-        // Calcola foto totali: per bundle somma bundleItems, altrimenti usa prodottoNumeroFoto
-        const totalPhotos =
-          isBundle && p.bundleItems
-            ? p.bundleItems.reduce(
-                (sum, bi) => sum + (bi.numeroFoto || 0) * (bi.quantita || 1),
-                0,
-              )
-            : p.prodottoNumeroFoto || 0;
-        const photoLabel = totalPhotos > 0 ? ` (${totalPhotos} foto)` : "";
+        const photoSummary = getOrderPhotoSummary(p, products);
+        const { photoLabel } = photoSummary;
 
         prodottiMsg += `${i + 1}. ${p.prodottoNome}${quantitaLabel}${bundleIcon}${photoLabel}\n`;
 
         // Se è un bundle, elenca i prodotti inclusi
         if (isBundle && p.bundleItems) {
-          p.bundleItems.forEach((item) => {
-            const itemPhotos =
-              item.numeroFoto > 0
-                ? ` (${item.numeroFoto * item.quantita} foto)`
-                : "";
+          p.bundleItems.forEach((item, index) => {
+            const itemPhotos = photoSummary.componentPhotoLabel(index);
             prodottiMsg += `   └ ${item.prodottoNome}${item.quantita > 1 ? ` x${item.quantita}` : ""}${itemPhotos}\n`;
           });
         }
@@ -2504,21 +2495,7 @@ export default function BookingsManager({
                                                   prodotto.bundleItems &&
                                                   prodotto.bundleItems.length >
                                                     0;
-                                                const totalPhotos =
-                                                  isBundle &&
-                                                  prodotto.bundleItems
-                                                    ? prodotto.bundleItems.reduce(
-                                                        (
-                                                          sum: number,
-                                                          bi: any,
-                                                        ) =>
-                                                          sum +
-                                                          (bi.numeroFoto || 0) *
-                                                            (bi.quantita || 1),
-                                                        0,
-                                                      )
-                                                    : prodotto.prodottoNumeroFoto ||
-                                                      0;
+                                                const { totalPhotos } = getOrderPhotoSummary(prodotto, products);
 
                                                 return (
                                                   <div key={idx}>
@@ -2620,16 +2597,16 @@ export default function BookingsManager({
                                       bookingProduct?.isBundle &&
                                       bookingProduct?.bundleItems &&
                                       bookingProduct.bundleItems.length > 0;
-                                    const totalPhotos =
-                                      isBundle && bookingProduct?.bundleItems
-                                        ? bookingProduct.bundleItems.reduce(
-                                            (sum, bi) =>
-                                              sum +
-                                              (bi.numeroFoto || 0) *
-                                                (bi.quantita || 1),
-                                            0,
-                                          )
-                                        : bookingProduct?.numeroFoto || 0;
+                                    const totalPhotos = bookingProduct
+                                      ? getOrderPhotoSummary({
+                                          ...bookingProduct,
+                                          prodottoId: bookingProduct.id,
+                                          prodottoNome: bookingProduct.nome,
+                                          prodottoPrezzo: bookingProduct.prezzoFinale,
+                                          prodottoNumeroFoto: bookingProduct.numeroFoto,
+                                          quantita: 1,
+                                        }, products).totalPhotos
+                                      : 0;
 
                                     return (
                                       <div className="space-y-1">
@@ -3702,16 +3679,7 @@ export default function BookingsManager({
                                       prodotto.isBundle &&
                                       prodotto.bundleItems &&
                                       prodotto.bundleItems.length > 0;
-                                    const totalPhotos =
-                                      isBundle && prodotto.bundleItems
-                                        ? prodotto.bundleItems.reduce(
-                                            (sum, bi) =>
-                                              sum +
-                                              (bi.numeroFoto || 0) *
-                                                (bi.quantita || 1),
-                                            0,
-                                          )
-                                        : prodotto.prodottoNumeroFoto || 0;
+                                    const { totalPhotos } = getOrderPhotoSummary(prodotto, products);
 
                                     return (
                                       <div
@@ -4975,17 +4943,14 @@ function CreateOrderDialog({
     // Costruisci array OrderItem con snapshot (prodotti catalogo)
     const catalogoOrderItems: OrderItem[] = selectedProducts.map((item) => {
       const product = products.find((p: Product) => p.id === item.prodottoId)!;
-      // Per bundle: calcola totale foto da bundleItems
-      const totalPhotos =
-        product.isBundle &&
-        product.bundleItems &&
-        product.bundleItems.length > 0
-          ? product.bundleItems.reduce(
-              (sum: number, bi: BundleItem) =>
-                sum + (bi.numeroFoto || 0) * (bi.quantita || 1),
-              0,
-            )
-          : product.numeroFoto;
+      const totalPhotos = getOrderPhotoSummary({
+        ...product,
+        prodottoId: product.id,
+        prodottoNome: product.nome,
+        prodottoPrezzo: product.prezzoFinale,
+        prodottoNumeroFoto: product.numeroFoto,
+        quantita: item.quantita,
+      }, products).totalPhotos;
       return {
         prodottoId: product.id,
         prodottoNome: product.nome,
@@ -4994,7 +4959,12 @@ function CreateOrderDialog({
         quantita: item.quantita,
         // Salva bundleItems se è un bundle per espansione in gallery
         ...(product.isBundle && product.bundleItems
-          ? { isBundle: true, bundleItems: product.bundleItems }
+          ? {
+              isBundle: true,
+              bundleItems: product.bundleItems,
+              fotoCondivise: product.fotoCondivise ?? false,
+              ...(product.prodottoSorgenteFotoId ? { prodottoSorgenteFotoId: product.prodottoSorgenteFotoId } : {}),
+            }
           : {}),
       };
     });
