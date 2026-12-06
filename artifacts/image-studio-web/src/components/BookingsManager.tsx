@@ -17,6 +17,7 @@ import { useBookingDepositVerification } from './booking/useBookingDepositVerifi
 
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { BookingCalendarRecoveryPanel } from "./booking/BookingCalendarRecoveryPanel";
+import { BookingCalendarWarning } from "./booking/BookingCalendarWarning";
 import { UpcomingShootingSummary } from "./UpcomingShootingSummary";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
@@ -2363,6 +2364,7 @@ export default function BookingsManager({
                             <div className="flex flex-col sm:flex-row justify-between items-start gap-3 sm:gap-6">
                               {/* Info prenotazione */}
                               <div className="flex-1 min-w-0 space-y-3">
+                                <BookingCalendarWarning booking={booking} onInspect={() => setSelectedBooking(booking)} />
                                 {/* Intestazione */}
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0">

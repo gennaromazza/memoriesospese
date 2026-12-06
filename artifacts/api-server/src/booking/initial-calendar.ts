@@ -39,7 +39,10 @@ export async function synchronizeInitialBookingCalendar(
   const expected = fingerprint(source), marker = `[booking:${bookingId}]`;
   const eventId = source.googleCalendarEventId || source.initialCalendarEventId
     || `b${createHash('sha256').update(`${bookingId}:${depositReceiptReference(source.depositPayment)}`).digest('hex')}`;
-  const calendarId = source.googleCalendarId || await deps.calendarId();
+  // Persist the concrete destination, not the "primary" alias whose meaning
+  // could change with studio configuration after this booking was confirmed.
+  const calendarId = source.googleCalendarId && source.googleCalendarId !== 'primary'
+    ? source.googleCalendarId : await deps.calendarId();
   await db.runTransaction(async tx => {
     const current = (await tx.get(ref)).data();
     if (!eligible(current) || fingerprint(current!) !== expected) throw new Error('Prenotazione modificata durante la sincronizzazione');
@@ -67,7 +70,7 @@ export async function synchronizeInitialBookingCalendar(
     if (!eligible(current) || fingerprint(current!) !== expected || current!.initialCalendarEventId !== eventId) {
       throw new Error('Prenotazione modificata durante la sincronizzazione');
     }
-    const changes = { googleCalendarEventId: eventId, googleCalendarId: calendarId,
+    const changes = { googleCalendarEventId: eventId, googleCalendarId: calendarId, calendarSyncWarning: null,
       calendarSyncPending: false, calendarSyncedAt: Timestamp.now() };
     tx.update(ref, changes);
     return { ...current, ...changes };

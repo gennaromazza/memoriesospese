@@ -7,3 +7,9 @@ Non ricreare automaticamente tutte le prenotazioni prive di riferimento Google. 
 **Why:** l'audit ha distinto un ampio archivio storico senza riferimenti da pochi appuntamenti futuri effettivamente da esaminare. Una ricreazione massiva rischierebbe di duplicare vecchi appuntamenti o inserire eventi sul calendario sbagliato.
 
 **How to apply:** prima ispezionare in sola lettura il calendario corretto; richiedere un'azione amministrativa esplicita. Collegare un evento legacy solo con prove concordanti di identità e orario, non soltanto il nome. Gli esiti incerti devono conservare l'identità del tentativo, senza ripetere incassi o conferme email.
+
+Il titolare usa Google Calendar per sapere quando deve aprire lo studio, non soltanto come copia accessoria dell’agenda. Una conferma cliente inviata non è una garanzia operativa sufficiente.
+
+**Why:** ha dovuto aprire appositamente lo studio dopo l’arrivo inatteso di una cliente la cui prenotazione risultava confermata nel gestionale ma assente su Google.
+
+**How to apply:** trattare come urgenti le discrepanze sugli appuntamenti imminenti e rendere distinguibili conferma della prenotazione, collegamento al calendario e verifica effettiva dell’evento. Non promettere che la causa della scomparsa sia nota senza prove.

@@ -111,6 +111,32 @@ export interface OrphanCalendarEvent {
 const escapeHtml = (value: unknown) =>
   String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
+export interface BookingCalendarIssue {
+  id: string;
+  start: string;
+  reason: 'unlinked' | 'missing' | 'mismatch';
+}
+
+/** Production-only: local verification must never send a real studio alert. */
+export function notifyBookingCalendarIssues(issues: BookingCalendarIssue[]): void {
+  if (issues.length === 0 || process.env.NODE_ENV !== 'production') return;
+  const labels = {
+    unlinked: 'Collegamento Google assente: verifica se l’evento esiste già',
+    missing: 'Evento non trovato o cancellato nel calendario configurato',
+    mismatch: 'L’orario su Google non coincide con la prenotazione',
+  };
+  const rows = issues.slice(0, 20).map(issue => `<li>
+    ${escapeHtml(new Date(issue.start).toLocaleString('it-IT', { timeZone: 'Europe/Rome' }))}
+    — ${escapeHtml(labels[issue.reason])}<br>Prenotazione: ${escapeHtml(issue.id)}
+  </li>`).join('');
+  void sendAdminSystemAlert('booking_calendar_health',
+    `Attenzione: ${issues.length} prenotazioni confermate con calendario da verificare`,
+    `<h2>Appuntamenti dello studio da controllare</h2>
+    <p>Apri Prenotazioni nel gestionale e verifica gli avvisi Google Calendar.
+    Nessun evento è stato ricreato e nessuna email è stata inviata ai clienti.</p>
+    <ul>${rows}</ul><p>Avviso riepilogativo inviato al massimo una volta ogni 12 ore.</p>`);
+}
+
 /**
  * Alert: eventi Google Calendar creati dal CRM che non risultano collegati a nessun record
  * (o che non e' stato possibile rimuovere dopo un rollback). Occupano lo slot e vanno

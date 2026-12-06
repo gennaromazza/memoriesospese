@@ -10,10 +10,10 @@ const h = vi.hoisted(() => ({
   getErrors: new Map<string, any>(),
   getCalls: [] as string[],
   orphans: vi.fn(),
+  audit: vi.fn(async () => []),
 }));
 
-vi.mock('googleapis', () => ({
-  google: {
+vi.mock('googleapis/build/src/apis/calendar/index.js', () => ({
     auth: { JWT: class { async authorize() { return {}; } } },
     calendar: () => ({
       calendarList: { get: vi.fn(), insert: vi.fn(), list: async () => ({ data: { items: [{ id: 'studio', summary: 'Studio' }] } }) },
@@ -31,8 +31,8 @@ vi.mock('googleapis', () => ({
         },
       },
     }),
-  },
 }));
+vi.mock('../booking/calendar-health.js', () => ({ auditConfirmedBookingCalendars: h.audit }));
 vi.mock('../firebase-admin.js', () => {
   const collection = (name: string) => ({
     where: () => ({
@@ -65,7 +65,7 @@ async function runGuard() {
 }
 
 beforeEach(() => {
-  h.records = []; h.updates = []; h.gcal = []; h.getErrors = new Map(); h.getCalls = []; h.orphans.mockReset();
+  h.records = []; h.updates = []; h.gcal = []; h.getErrors = new Map(); h.getCalls = []; h.orphans.mockReset(); h.audit.mockClear();
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -90,25 +90,28 @@ describe('event sync guard: non azzera riferimenti validi', () => {
     h.gcal = [gEvent('free', 5, { transparency: 'transparent' })];
     h.records = [booking('b-free', 'free', 5)];
     await runGuard();
-    expect(h.getCalls).toEqual(['free']);
+    expect(h.getCalls).toEqual([]);
+    expect(h.audit).toHaveBeenCalledOnce();
     expect(h.updates).toEqual([]);
   });
 
   it.each([
     ['404', Object.assign(new Error('Not Found'), { code: 404 })],
     ['410 Gone', Object.assign(new Error('Resource has been deleted'), { code: 410 })],
-  ])('azzera il riferimento se l\'evento in finestra non esiste piu\' (%s)', async (_label, error) => {
+  ])('delega all’audit senza azzerare il riferimento della prenotazione (%s)', async (_label, error) => {
     h.records = [booking('b-gone', 'gone', 7)];
     h.getErrors.set('gone', error);
     await runGuard();
-    expect(h.updates).toEqual([{ id: 'b-gone', data: { googleCalendarEventId: null } }]);
+    expect(h.updates).toEqual([]);
+    expect(h.audit).toHaveBeenCalledOnce();
   });
 
-  it('azzera il riferimento se Google restituisce l\'evento con stato cancelled', async () => {
+  it('non cancella il riferimento della prenotazione quando l’evento è cancellato', async () => {
     h.gcal = [gEvent('cancelled', 7, { status: 'cancelled' })];
     h.records = [booking('b-cancelled', 'cancelled', 7)];
     await runGuard();
-    expect(h.updates).toEqual([{ id: 'b-cancelled', data: { googleCalendarEventId: null } }]);
+    expect(h.updates).toEqual([]);
+    expect(h.audit).toHaveBeenCalledOnce();
   });
 
   it('non azzera se la verifica fallisce per un errore temporaneo (500)', async () => {

@@ -181,7 +181,7 @@ export async function recoverBookingCalendar(
       if (!eligible(current) || fingerprint(current!) !== plan.fingerprint || current!.calendarRecovery?.operation !== operation) {
         throw new CalendarRecoveryError(409, 'Prenotazione modificata durante il recupero.');
       }
-      tx.update(ref, { googleCalendarEventId: eventId, googleCalendarId: plan.calendarId!,
+      tx.update(ref, { googleCalendarEventId: eventId, googleCalendarId: plan.calendarId!, calendarSyncWarning: null,
         calendarSyncedAt: Timestamp.now(), calendarRecovery: { status: 'done', operation,
           eventId, calendarId: plan.calendarId!, actor, completedAt: Timestamp.now() } });
     });

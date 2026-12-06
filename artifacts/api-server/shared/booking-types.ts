@@ -238,6 +238,7 @@ export interface Booking {
   emailAdminInviata?: boolean; // Email notifica admin (automatica dopo creazione)
   reminderEmailSent?: boolean; // Email reminder inviata (es. promemoria 24h prima)
   googleCalendarEventId?: string; // ID evento creato su Google Calendar
+  calendarSyncWarning?: 'unlinked' | 'missing' | 'mismatch' | null;
   
   // Tracking visualizzazione admin
   dataVisualizzazione?: Timestamp; // Timestamp prima volta che admin vede prenotazione

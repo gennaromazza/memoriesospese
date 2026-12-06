@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ send: vi.fn(), lastSentAt: 0 }));
 vi.mock('./firebase-admin.js', () => ({
@@ -20,6 +20,39 @@ async function notify(events: any[]) {
 }
 
 beforeEach(() => { h.send.mockReset(); h.lastSentAt = 0; vi.spyOn(console, 'log').mockImplementation(() => {}); });
+afterEach(() => vi.unstubAllEnvs());
+
+describe('notifyBookingCalendarIssues', () => {
+  it('non invia email reali dallo sviluppo', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.resetModules();
+    const { notifyBookingCalendarIssues } = await import('./system-alerts.js');
+    notifyBookingCalendarIssues([{ id: 'booking', start: '2026-12-07T10:00:00Z', reason: 'missing' }]);
+    expect(h.send).not.toHaveBeenCalled();
+  });
+  it('in produzione invia un avviso deduplicato allo studio, mai al cliente', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.resetModules();
+    const { notifyBookingCalendarIssues } = await import('./system-alerts.js');
+    const issue = { id: '<booking>', start: '2026-12-07T10:00:00Z', reason: 'unlinked' as const };
+    notifyBookingCalendarIssues([issue]);
+    await vi.waitFor(() => expect(h.send).toHaveBeenCalledOnce());
+    notifyBookingCalendarIssues([issue]);
+    expect(h.send).toHaveBeenCalledOnce();
+    expect(h.send.mock.calls[0][2]).toContain('&lt;booking&gt;');
+    expect(h.send.mock.calls[0][2]).toContain('verifica se l’evento esiste già');
+  });
+  it('rispetta il limite persistente di dodici ore', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    h.lastSentAt = Date.now();
+    vi.resetModules();
+    const { notifyBookingCalendarIssues } = await import('./system-alerts.js');
+    notifyBookingCalendarIssues([{ id: 'booking', start: '2026-12-07T10:00:00Z', reason: 'missing' }]);
+    // Drain the async Firestore check without waiting for an email that must not occur.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(h.send).not.toHaveBeenCalled();
+  });
+});
 
 describe('notifyOrphanCalendarEvents', () => {
   it('invia un\'email con id e titolo, con HTML escapato', async () => {

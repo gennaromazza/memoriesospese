@@ -20,6 +20,7 @@ import type { Consultation } from "../../shared/consultation-types.js";
 import type { Booking } from "../../shared/booking-types.js";
 import { nowRomeDate } from "../utils/timezone.js";
 import { DateTime } from "luxon";
+import { auditConfirmedBookingCalendars } from "../booking/calendar-health.js";
 
 // ========================================
 // TYPES
@@ -204,42 +205,6 @@ async function repairConsultation(consultation: Consultation): Promise<RepairAct
 }
 
 /**
- * Ripara un booking che ha perso il suo evento Google Calendar
- * 
- * IMPORTANTE: NON resettare lo stato a 'in_attesa' per booking già confermati!
- * I booking confermati hanno già passato il controllo e l'evento Calendar potrebbe
- * essere stato cancellato manualmente dall'admin. Mantenere lo stato confermato.
- * Solo rimuovere il riferimento all'evento Calendar.
- */
-async function repairBooking(booking: Booking): Promise<RepairAction> {
-  console.log(`[EVENT SYNC GUARD] 🔧 Repairing Booking ${booking.id}...`);
-  
-  // NON resettare lo stato - mantenere quello esistente
-  // L'evento Calendar potrebbe essere stato cancellato manualmente
-  const updateData: any = {
-    googleCalendarEventId: null,
-  };
-  
-  // Log warning se era confermata (senza cambiare stato)
-  if (booking.stato === 'confermata') {
-    console.log(`[EVENT SYNC GUARD]    ⚠️ Booking was 'confermata' - keeping status, only removing GCAL ref`);
-  }
-  
-  await db.collection('bookings').doc(booking.id).update(updateData);
-  
-  const action = `Removed missing GCAL event ${booking.googleCalendarEventId} (status kept: ${booking.stato})`;
-  
-  console.log(`[EVENT SYNC GUARD] ✅ Booking ${booking.id} repaired — ${action}`);
-  
-  return {
-    id: booking.id,
-    type: 'missing_gcal_event',
-    action,
-    googleCalendarEventId: booking.googleCalendarEventId,
-  };
-}
-
-/**
  * Trova e ripara job con preventivo firmato ma status ancora "lead" o "in-trattativa".
  * Questo accade quando la chiamata post-signature fallisce lato client (es. errore di rete su mobile).
  */
@@ -359,6 +324,16 @@ export async function runEventSyncGuard(): Promise<SyncReport> {
     
     console.log(`[EVENT SYNC GUARD] ✅ Found ${consultations.length} consultations with Google events`);
     console.log(`[EVENT SYNC GUARD] ✅ Found ${bookings.length} bookings with Google events`);
+
+    // Do not exclude confirmed bookings whose event reference was lost.
+    // An audit failure must not stop the rest of the guard.
+    let bookingCalendarIssueCount = 0;
+    try {
+      bookingCalendarIssueCount = (await auditConfirmedBookingCalendars(db)).length;
+      if (bookingCalendarIssueCount) console.warn(`[EVENT SYNC GUARD] ${bookingCalendarIssueCount} appuntamenti confermati richiedono verifica Google Calendar`);
+    } catch (error: any) {
+      console.warn('[EVENT SYNC GUARD] Verifica appuntamenti confermati non riuscita:', error?.message);
+    }
     
     // 3. Crea un Set di tutti gli eventi "noti" in Firestore
     const knownEventIds = new Set<string>();
@@ -397,22 +372,8 @@ export async function runEventSyncGuard(): Promise<SyncReport> {
       });
     }
     
-    // Ripara bookings con eventi mancanti - PARALLELO per velocità
-    const bookingsToRepair = await confirmMissingEvents(
-      bookings, googleEventIds, timeMin, timeMax, b => b.dataShootingInizio,
-    );
-    if (bookingsToRepair.length > 0) {
-      const bookingResults = await Promise.allSettled(
-        bookingsToRepair.map(b => repairBooking(b))
-      );
-      bookingResults.forEach((result, idx) => {
-        if (result.status === 'fulfilled') {
-          repairs.bookings.push(result.value);
-        } else {
-          console.error(`[EVENT SYNC GUARD] ⚠️ Failed to repair booking ${bookingsToRepair[idx].id}:`, result.reason);
-        }
-      });
-    }
+    // Booking failures are audited above, including records without IDs.
+    // Never erase their event references or recreate an appointment here.
     
     // 5. Ripara job con preventivo firmato ma status non aggiornato
     console.log('\n[EVENT SYNC GUARD] 🔍 Checking jobs with signed quotes...');
@@ -501,7 +462,7 @@ export async function runEventSyncGuard(): Promise<SyncReport> {
       });
     }
 
-    if (repairs.consultations.length === 0 && repairs.bookings.length === 0 && repairs.jobs.length === 0) {
+    if (repairs.consultations.length === 0 && repairs.bookings.length === 0 && repairs.jobs.length === 0 && bookingCalendarIssueCount === 0) {
       console.log('\n✅ No Firestore inconsistencies found!');
     }
     

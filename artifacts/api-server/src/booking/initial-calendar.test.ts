@@ -72,6 +72,13 @@ describe('prima sincronizzazione calendario dopo acconto', () => {
     await synchronizeInitialBookingCalendar(store.db, 'one', deps);
     expect(create).toHaveBeenCalledOnce();
   });
+  it('salva la destinazione esplicita invece dell’alias primary', async () => {
+    store.seed('bookings/one', { ...root(), googleCalendarId: 'primary' });
+    const result = await synchronizeInitialBookingCalendar(store.db, 'one', deps);
+    expect(result.googleCalendarId).toBe('studio-calendar');
+    expect(create.mock.calls[0][0]).toBe('studio-calendar');
+  });
+
   it('riconcilia un inserimento riuscito la cui risposta è andata persa senza duplicarlo', async () => {
     const original = create.getMockImplementation()!;
     create.mockImplementationOnce(async (...args) => { await original(...args); throw new Error('timeout'); });
