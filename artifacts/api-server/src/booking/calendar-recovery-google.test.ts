@@ -30,4 +30,27 @@ it('verifica anche i permessi del calendario salvato nella prenotazione', async 
   h.list.mockResolvedValue({ data: { accessRole: 'reader' } });
   await expect(recoveryCalendar.target('saved-calendar')).rejects.toThrow('permessi');
   expect(h.list.mock.calls[0][0].calendarId).toBe('saved-calendar');
+  expect(h.status).not.toHaveBeenCalled();
+});
+it('risolve primary legacy nel calendario concreto dello studio verificato', async () => {
+  h.status.mockResolvedValue({ connected: true, calendarId: 'studio-calendar' });
+  h.list.mockResolvedValue({ data: { accessRole: 'writer' } });
+  await expect(recoveryCalendar.target(' primary ')).resolves.toBe('studio-calendar');
+  expect(h.status).toHaveBeenCalledExactlyOnceWith();
+  expect(h.list.mock.calls[0][0].calendarId).toBe('studio-calendar');
+});
+it('non usa primary se anche la configurazione restituisce un alias', async () => {
+  h.status.mockResolvedValue({ connected: true, calendarId: 'primary' });
+  await expect(recoveryCalendar.target('primary')).rejects.toThrow('destinazione esplicito');
+  expect(h.list).not.toHaveBeenCalled();
+});
+it('non aggira una configurazione non verificabile per i riferimenti legacy', async () => {
+  h.status.mockResolvedValue({ connected: false, calendarId: 'studio-calendar', error: 'Google non disponibile' });
+  await expect(recoveryCalendar.target('primary')).rejects.toThrow('Google non disponibile');
+  expect(h.list).not.toHaveBeenCalled();
+});
+it('verifica i permessi anche dopo avere risolto primary', async () => {
+  h.status.mockResolvedValue({ connected: true, calendarId: 'studio-calendar' });
+  h.list.mockResolvedValue({ data: { accessRole: 'reader' } });
+  await expect(recoveryCalendar.target('primary')).rejects.toThrow('permessi');
 });

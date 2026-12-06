@@ -13,7 +13,10 @@ export interface RecoveryCalendar {
 export const recoveryCalendar: RecoveryCalendar = {
   async target(savedId) {
     let calendarId = savedId?.trim();
-    if (!calendarId) {
+    // Legacy bookings store "primary" as the studio alias, not a concrete
+    // Google destination. Resolve it through the verified studio configuration
+    // before inspection; never pass the service account's primary to Google.
+    if (!calendarId || calendarId === 'primary') {
       const status = await getCalendarConnectionStatus();
       if (!status.connected || !status.calendarId) throw new Error(status.error || 'Collega prima il calendario dello studio dalle Integrazioni.');
       calendarId = status.calendarId;
