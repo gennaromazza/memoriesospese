@@ -22,10 +22,12 @@ import {
 import { Printer, Plus, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import LabShipmentItem from "./LabShipmentItem";
-import { getJobShipments, createShipment } from "@/lib/labShipments";
+import QuickMockupPanel from "./QuickMockupPanel";
+import { getJobShipments, createShipment, uploadFileToShipment } from "@/lib/labShipments";
 import { getAllLabs } from "@/lib/labs";
 import { listPhotobookOperationsForJob } from "@/lib/photobooks";
 import { defaultExpandedShipmentId, shipmentPresentation, shipmentDispatchCounts } from "@/lib/lab-shipment-feedback";
+import { buildQuickMockupOptions } from "@/lib/quick-mockup-options";
 import {
   LAB_SHIPMENT_DEFAULT_EXPIRY_DAYS,
   type LabShipment,
@@ -101,6 +103,7 @@ export default function LabTrack({ jobId }: LabTrackProps) {
     .flatMap(book => book.associatedShipmentIds || (book.labShipmentId ? [book.labShipmentId] : [])));
   const shipments = (shipmentsQuery.data || []).filter(shipment => !representedIds.has(shipment.id));
   const labs = labsQuery.data || [];
+  const quickMockupOptions = useMemo(() => buildQuickMockupOptions(labs), [labs]);
   const shipmentCards = useMemo(() => shipmentPresentation(shipments), [shipments]);
   const defaultShipmentId = defaultExpandedShipmentId(
     shipmentCards.map(({ shipment }) => shipment),
@@ -133,7 +136,22 @@ export default function LabTrack({ jobId }: LabTrackProps) {
           Nuovo invio diretto
         </Button>
       </div>
-      <p className="text-xs text-muted-foreground">Carica e invia i file senza creare un fotolibro, senza mockup e senza revisione cliente. Gli invii collegati a un fotolibro si gestiscono nella sua scheda.</p>
+      <p className="text-xs text-muted-foreground">Carica e invia i file direttamente: il mockup rapido è facoltativo. Non serve creare un fotolibro né avviare una revisione cliente. Gli invii collegati a un fotolibro si gestiscono nella sua scheda.</p>
+      <QuickMockupPanel
+        jobId={jobId}
+        options={quickMockupOptions}
+        shipments={shipments.filter(shipment => shipment.sourceType !== "photobook" && !shipment.photobookId)}
+        catalogLoading={labsQuery.isLoading}
+        catalogError={labsQuery.isError}
+        attach={async (shipmentId, file) => {
+          await uploadFileToShipment(shipmentId, file, undefined, "other");
+          await queryClient.invalidateQueries({ queryKey });
+          toast({
+            title: "Anteprima mockup allegata",
+            description: "Il file è stato aggiunto alla spedizione. L’invio al laboratorio resta manuale.",
+          });
+        }}
+      />
       {shipments.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground" data-testid="shipment-summary" aria-live="polite">
           <span className="font-medium text-foreground">{shipments.length} spedizioni</span>

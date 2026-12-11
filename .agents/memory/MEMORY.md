@@ -84,3 +84,4 @@
 - [Recupero appuntamenti storici](booking-calendar-recovery-safety.md) — un riferimento Google mancante non prova che l’evento non esista: niente ricreazioni massive alla cieca.
 - [Navigazione alle prenotazioni](booking-notification-readiness.md) — una cache disponibile non prova che il nuovo ambito sia caricato: attendere il server prima di dichiarare una prenotazione assente.
 - [Avvio API e Google Calendar](calendar-startup-imports.md) — caricare solo il client Calendar, non il registro completo googleapis; il tempo di import conta nel limite di avvio.
+- [Mockup rapido indipendente](quick-mockup-separate-from-book.md) — anteprima scaricabile/allegabile, mai un fotolibro o un file produttivo; invio diretto senza mockup resta invariato.

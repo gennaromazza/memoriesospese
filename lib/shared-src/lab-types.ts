@@ -8,6 +8,7 @@
  */
 
 import { Timestamp } from 'firebase/firestore';
+import type { LabMockupCatalog } from './mockup-workflow';
 
 /**
  * Laboratorio di stampa salvato in anagrafica
@@ -16,6 +17,8 @@ export interface Lab {
   id: string;
   nome: string;
   email: string;
+  /** Catalogo mockup configurato per il laboratorio, se presente. */
+  mockupCatalog?: LabMockupCatalog;
   telefono?: string;
   note?: string;
   /** Stato del contratto da responsabile del trattamento (GDPR art. 28). */
