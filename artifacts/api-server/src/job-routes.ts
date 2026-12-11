@@ -12,6 +12,12 @@ import { sendGmailEmail, getStudioContactInfo, getSiteBaseUrl, authenticateFireb
 import { formatPhoneForWhatsApp } from '../shared/phone-utils.js';
 import { recomputeJobAggregates } from './job-aggregates.js';
 import { getJobClientIds } from '../shared/gallery-association.js';
+import {
+  getDriveFolderMetadata,
+  listDriveImagesInFolder,
+  openDriveImageFromFolder,
+} from './google-drive.js';
+import { parseDriveFolderId } from './quick-mockup-drive.js';
 
 const router = express.Router();
 
@@ -654,6 +660,173 @@ router.post('/:id/recompute-aggregates', authenticateFirebase, requireAdmin, asy
   } catch (error: any) {
     console.error('❌ Errore recompute job aggregates:', error);
     res.status(500).json({ error: error.message });
+  }
+});
+
+async function getQuickMockupFolderContext(
+  jobId: string,
+  source: unknown,
+  shipmentId: unknown,
+  labId: unknown,
+): Promise<{ folderId: string; folderName: string } | { status: number; error: string }> {
+  if (source === 'job') {
+    const jobDoc = await db.collection('jobs').doc(jobId).get();
+    const job = jobDoc.data();
+    if (!jobDoc.exists || job?.deleted === true) return { status: 404, error: 'Lavoro non trovato.' };
+    if (!job?.mockupDriveFolderId) return { status: 409, error: 'Collega prima una cartella Drive al lavoro.' };
+    return {
+      folderId: job.mockupDriveFolderId,
+      folderName: typeof job.mockupDriveFolderName === 'string' ? job.mockupDriveFolderName : 'Drive del lavoro',
+    };
+  }
+
+  if (source !== 'shipment' || typeof shipmentId !== 'string' || !shipmentId
+    || typeof labId !== 'string' || !labId) {
+    return { status: 400, error: 'Seleziona una cartella Drive valida.' };
+  }
+  const shipmentDoc = await db.collection('labShipments').doc(shipmentId).get();
+  const shipment = shipmentDoc.data();
+  if (!shipmentDoc.exists || !shipment || shipment.jobId !== jobId
+    || (shipment.sourceType && shipment.sourceType !== 'job')
+    || shipment.photobookId || shipment.labId !== labId) {
+    return { status: 404, error: 'Spedizione diretta non trovata per questo lavoro e laboratorio.' };
+  }
+  if (!shipment.driveFolderId) {
+    return { status: 409, error: 'La spedizione non ha ancora una cartella Drive. Carica prima almeno un file.' };
+  }
+  return {
+    folderId: shipment.driveFolderId,
+    folderName: typeof shipment.descrizione === 'string' && shipment.descrizione.trim()
+      ? shipment.descrizione.trim()
+      : 'Cartella della spedizione',
+  };
+}
+
+router.get('/:id/mockup-drive-folder', authenticateFirebase, requireAdmin, async (req: any, res) => {
+  try {
+    const jobDoc = await db.collection('jobs').doc(req.params.id).get();
+    const job = jobDoc.data();
+    if (!jobDoc.exists || job?.deleted === true) return res.status(404).json({ error: 'Lavoro non trovato.' });
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      folder: job?.mockupDriveFolderId
+        ? { name: typeof job.mockupDriveFolderName === 'string' ? job.mockupDriveFolderName : 'Drive del lavoro' }
+        : null,
+    });
+  } catch (error) {
+    req.log?.error({ err: error }, 'Failed to load the job mockup Drive folder');
+    return res.status(500).json({ error: 'Non riesco a leggere la cartella Drive del lavoro.' });
+  }
+});
+
+router.put('/:id/mockup-drive-folder', authenticateFirebase, requireAdmin, async (req: any, res) => {
+  const folderId = parseDriveFolderId(req.body?.folderUrl);
+  if (!folderId) return res.status(400).json({ error: 'Incolla il link di una cartella Google Drive valida.' });
+
+  try {
+    const jobRef = db.collection('jobs').doc(req.params.id);
+    const jobDoc = await jobRef.get();
+    const job = jobDoc.data();
+    if (!jobDoc.exists || job?.deleted === true) return res.status(404).json({ error: 'Lavoro non trovato.' });
+
+    const folder = await getDriveFolderMetadata(folderId);
+    if (folder.mimeType !== 'application/vnd.google-apps.folder' || folder.trashed) {
+      return res.status(400).json({ error: 'Il link non punta a una cartella Drive attiva.' });
+    }
+    await jobRef.update({
+      mockupDriveFolderId: folder.id,
+      mockupDriveFolderName: folder.name,
+      updatedAt: Timestamp.now(),
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ folder: { name: folder.name } });
+  } catch (error) {
+    req.log?.error({ err: error }, 'Failed to connect a job mockup Drive folder');
+    return res.status(422).json({
+      error: 'Non riesco ad accedere a questa cartella con l’account Google collegato. Controlla link e permessi.',
+    });
+  }
+});
+
+router.delete('/:id/mockup-drive-folder', authenticateFirebase, requireAdmin, async (req: any, res) => {
+  try {
+    const jobRef = db.collection('jobs').doc(req.params.id);
+    const jobDoc = await jobRef.get();
+    if (!jobDoc.exists || jobDoc.data()?.deleted === true) return res.status(404).json({ error: 'Lavoro non trovato.' });
+    await jobRef.update({
+      mockupDriveFolderId: FieldValue.delete(),
+      mockupDriveFolderName: FieldValue.delete(),
+      updatedAt: Timestamp.now(),
+    });
+    return res.json({ success: true });
+  } catch (error) {
+    req.log?.error({ err: error }, 'Failed to disconnect a job mockup Drive folder');
+    return res.status(500).json({ error: 'Non riesco a scollegare la cartella Drive.' });
+  }
+});
+
+router.get('/:id/mockup-drive-files', authenticateFirebase, requireAdmin, async (req: any, res) => {
+  const source = req.query.source;
+  try {
+    const context = await getQuickMockupFolderContext(
+      req.params.id,
+      source,
+      req.query.shipmentId,
+      req.query.labId,
+    );
+    if ('status' in context) return res.status(context.status).json({ error: context.error });
+    const folder = await getDriveFolderMetadata(context.folderId);
+    if (folder.mimeType !== 'application/vnd.google-apps.folder' || folder.trashed) {
+      return res.status(404).json({ error: 'La cartella Drive collegata non è più disponibile.' });
+    }
+    const files = await listDriveImagesInFolder(context.folderId);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      source,
+      folderName: source === 'job' ? folder.name : context.folderName,
+      files,
+    });
+  } catch (error) {
+    req.log?.error({ err: error }, 'Failed to list quick mockup Drive images');
+    return res.status(502).json({
+      error: 'Google Drive non è disponibile o la cartella non è accessibile. Controlla la connessione e riprova.',
+    });
+  }
+});
+
+router.get('/:id/mockup-drive-files/:fileId/content', authenticateFirebase, requireAdmin, async (req: any, res) => {
+  try {
+    const context = await getQuickMockupFolderContext(
+      req.params.id,
+      req.query.source,
+      req.query.shipmentId,
+      req.query.labId,
+    );
+    if ('status' in context) return res.status(context.status).json({ error: context.error });
+    const folder = await getDriveFolderMetadata(context.folderId);
+    if (folder.mimeType !== 'application/vnd.google-apps.folder' || folder.trashed) {
+      return res.status(404).json({ error: 'La cartella Drive collegata non è più disponibile.' });
+    }
+    const file = await openDriveImageFromFolder(req.params.fileId, context.folderId);
+    if (!file) return res.status(404).json({ error: 'Immagine non trovata nella cartella selezionata.' });
+
+    const safeName = encodeURIComponent(file.name).replace(/['()*]/g, char =>
+      `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${safeName}`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (file.size) res.setHeader('Content-Length', file.size);
+    file.stream.on('error', (error) => {
+      req.log?.error({ err: error }, 'Failed while streaming a quick mockup Drive image');
+      if (!res.headersSent) res.status(502).json({ error: 'Non riesco a leggere l’immagine da Drive.' });
+      else res.destroy(error);
+    });
+    file.stream.pipe(res);
+    return;
+  } catch (error) {
+    req.log?.error({ err: error }, 'Failed to open a quick mockup Drive image');
+    return res.status(502).json({ error: 'Non riesco a leggere l’immagine da Drive.' });
   }
 });
 

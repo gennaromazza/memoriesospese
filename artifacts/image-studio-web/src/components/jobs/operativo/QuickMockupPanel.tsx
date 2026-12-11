@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, ArrowDownToLine, Box, Check, ExternalLink, LoaderCircle, PackagePlus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import QuickMockupDrivePicker, {
+  buildQuickMockupApplyPayload,
+  type QuickMockupPhotoSlot,
+} from "./QuickMockupDrivePicker";
 import {
   Select,
   SelectContent,
@@ -217,6 +221,16 @@ export default function QuickMockupPanel({
     );
   }, [selected]);
 
+  const applyDriveImage = useCallback((slot: QuickMockupPhotoSlot, blob: Blob, file: { fileId: string; name: string }) => {
+    if (!selected || !ready || !frameRef.current?.contentWindow) return;
+    const imagePayload = buildQuickMockupApplyPayload(selected.rendererPath, slot, blob, file);
+    if (!imagePayload) return;
+    frameRef.current.contentWindow.postMessage(
+      { channel: CHANNEL, type: "apply", ...imagePayload },
+      window.location.origin,
+    );
+  }, [ready, selected]);
+
   useEffect(() => {
     const receive = (event: MessageEvent) => {
       if (
@@ -395,6 +409,19 @@ export default function QuickMockupPanel({
                 {rendererError ? <AlertCircle className="h-3.5 w-3.5" /> : ready ? <Check className="h-3.5 w-3.5" /> : <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
                 {rendererError ? "Renderer non disponibile" : ready ? "Pronto" : "Caricamento renderer…"}
               </span>
+            </div>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#e0e6df] bg-[#f5f7f2] px-3 py-2">
+              <p className="min-w-0 flex-1 text-xs leading-5 text-[#657574]">
+                Foto temporanee per valutare l’aspetto del modello. Nessuna immagine viene salvata.
+              </p>
+              <QuickMockupDrivePicker
+                jobId={jobId}
+                labId={selected.labId}
+                rendererPath={selected.rendererPath}
+                shipments={shipments}
+                onApply={applyDriveImage}
+                disabled={!ready || !!rendererError}
+              />
             </div>
             <div className="relative min-h-[300px] overflow-hidden rounded-md border border-[#d9e0da] bg-[#e9ede7] sm:min-h-[390px]">
               {rendererUrl && !rendererError && (

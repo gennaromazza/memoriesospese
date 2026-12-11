@@ -337,6 +337,96 @@ export async function openDriveFileFromFolder(
   };
 }
 
+const QUICK_MOCKUP_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+export interface DriveImageFile {
+  fileId: string;
+  name: string;
+  mimeType: string;
+  size?: number;
+}
+
+export async function getDriveFolderMetadata(
+  folderId: string,
+): Promise<{ id: string; name: string; mimeType: string; trashed?: boolean }> {
+  return driveJson(
+    `/drive/v3/files/${encodeURIComponent(folderId)}?fields=id,name,mimeType,trashed&supportsAllDrives=true`,
+  );
+}
+
+/** Elenca solo immagini raster nella cartella indicata, senza cercare nel Drive globale. */
+export async function listDriveImagesInFolder(folderId: string): Promise<DriveImageFile[]> {
+  const escapeQueryValue = (value: string) => value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const params = new URLSearchParams({
+    q: `'${escapeQueryValue(folderId)}' in parents and trashed=false and mimeType contains 'image/'`,
+    fields: 'nextPageToken,files(id,name,mimeType,size)',
+    pageSize: '100',
+    orderBy: 'name_natural',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
+  });
+  const files: DriveImageFile[] = [];
+  let pageToken: string | undefined;
+  do {
+    if (pageToken) params.set('pageToken', pageToken);
+    const result = await driveJson<{
+      nextPageToken?: string;
+      files?: Array<{ id: string; name?: string; mimeType?: string; size?: string }>;
+    }>(`/drive/v3/files?${params.toString()}`);
+    for (const file of result.files || []) {
+      if (!file.id || !file.name || !file.mimeType || !QUICK_MOCKUP_IMAGE_MIME_TYPES.has(file.mimeType)) continue;
+      const size = file.size ? Number(file.size) : undefined;
+      if (size !== undefined && (!Number.isFinite(size) || size > 50_000_000)) continue;
+      files.push({
+        fileId: file.id,
+        name: file.name,
+        mimeType: file.mimeType,
+        ...(size !== undefined ? { size } : {}),
+      });
+      if (files.length >= 200) return files;
+    }
+    pageToken = result.nextPageToken;
+  } while (pageToken);
+  return files;
+}
+
+/** Legge un'immagine solo se appartiene ancora alla cartella collegata. */
+export async function openDriveImageFromFolder(
+  fileId: string,
+  expectedFolderId: string,
+): Promise<{ stream: Readable; name: string; mimeType: string; size?: string } | null> {
+  const metadata = await driveJson<{
+    parents?: string[];
+    name?: string;
+    mimeType?: string;
+    size?: string;
+  }>(
+    `/drive/v3/files/${encodeURIComponent(fileId)}?fields=parents,name,mimeType,size&supportsAllDrives=true`,
+  );
+  if (!metadata.parents?.includes(expectedFolderId) || !metadata.name || !metadata.mimeType
+    || !QUICK_MOCKUP_IMAGE_MIME_TYPES.has(metadata.mimeType)) return null;
+  if (metadata.size && Number(metadata.size) > 50_000_000) return null;
+
+  const response = await driveFetch(`/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`);
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    throw new Error(`Google Drive API error: ${response.status} ${text.slice(0, 300)}`);
+  }
+  if (!response.body) throw new Error('Contenuto Drive non disponibile');
+  return {
+    stream: Readable.fromWeb(response.body as any),
+    name: metadata.name,
+    mimeType: metadata.mimeType,
+    ...(metadata.size ? { size: metadata.size } : {}),
+  };
+}
+
 /** Rende pubblica-by-link una cartella già persistita con scadenza nel gestionale. */
 export async function shareShipmentFolder(folderId: string): Promise<string | undefined> {
   const existing = await driveJson<{

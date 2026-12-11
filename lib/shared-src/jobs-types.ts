@@ -139,6 +139,8 @@ export interface Job {
   orderIds: string[];           // Array ordini collegati
   galleryIds: string[];         // Array gallerie collegate
   quoteIds: string[];           // Array preventivi collegati
+  mockupDriveFolderId?: string; // Cartella Drive di origine per i mockup rapidi
+  mockupDriveFolderName?: string;
   
   // Dati lavoro
   nomeEvento: string;           // Nome descrittivo lavoro (es. "Matrimonio Silva")

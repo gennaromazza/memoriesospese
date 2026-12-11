@@ -379,4 +379,6 @@ export interface Job {
   workflowState?: WorkflowState;
   note?: string;
   notePerFoto?: NoteFotoItem[];
+  mockupDriveFolderId?: string;
+  mockupDriveFolderName?: string;
 }
