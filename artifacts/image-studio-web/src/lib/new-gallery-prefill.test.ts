@@ -25,6 +25,30 @@ describe("new gallery prefill keys", () => {
       .not.toBe(getNewGalleryPrefillKey({ specialPin: "1357" }));
   });
 
+  it("treats an absent prefill, an empty object, and empty or undefined fields equally", () => {
+    expect(getNewGalleryPrefillKey(undefined)).toBe(getNewGalleryPrefillKey({}));
+    expect(getNewGalleryPrefillKey({ name: "" }))
+      .toBe(getNewGalleryPrefillKey({ name: undefined }));
+    expect(getNewGalleryPrefillKey({ name: "" })).toBe(getNewGalleryPrefillKey());
+  });
+
+  it("automatically includes newly added prefill fields and ignores object key order", () => {
+    expect(getNewGalleryPrefillKey({ clienteTelefono: "3331234567" }))
+      .not.toBe(getNewGalleryPrefillKey({ clienteTelefono: "3337654321" }));
+    expect(getNewGalleryPrefillKey({ name: "Natale", specialPin: "2468" }))
+      .toBe(getNewGalleryPrefillKey({ specialPin: "2468", name: "Natale" }));
+  });
+
+  it("leaves product-array changes to the dedicated product-selection key", () => {
+    expect(getNewGalleryPrefillKey({
+      name: "Natale",
+      availableProducts: [{ prodottoNome: "Album" }],
+    })).toBe(getNewGalleryPrefillKey({
+      name: "Natale",
+      availableProducts: [{ prodottoNome: "Stampe" }],
+    }));
+  });
+
   it("keeps the product-selection key stable for equivalent recreated product arrays", () => {
     const products = [
       { prodottoId: "album", prodottoNome: "Album", prodottoNumeroFoto: 20 },

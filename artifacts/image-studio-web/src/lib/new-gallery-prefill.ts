@@ -6,36 +6,38 @@ export interface NewGalleryProductPrefill {
   bundleParentName?: string;
 }
 
-export interface NewGalleryPrefill {
-  name?: string;
-  date?: string;
-  location?: string;
-  description?: string;
-  specialTheme?: string;
-  specialPin?: string;
-  clienteEmail?: string;
-  clienteNome?: string;
-  clienteId?: string;
-  bookingId?: string;
+function normalizePrefillValue(
+  value: unknown,
+  excludedKeys?: ReadonlySet<string>,
+): unknown {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (Array.isArray(value)) {
+    return value.map((item) => normalizePrefillValue(item) ?? null);
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([key]) => !excludedKeys?.has(key))
+      .sort(([left], [right]) => left.localeCompare(right))
+      .flatMap(([key, item]) => {
+        const normalized = normalizePrefillValue(item);
+        return normalized === undefined ? [] : [[key, normalized]];
+      });
+    return Object.fromEntries(entries);
+  }
+  return value;
 }
 
 /**
- * Effects must track the values used to initialize the form, not the identity
- * of the parent-created prefill object (which may be recreated on every render).
+ * Track the prefill object's values, not its identity. New fields are included
+ * automatically; product options are keyed separately so they cannot reset
+ * unrelated form values such as the PIN.
  */
-export function getNewGalleryPrefillKey(prefill?: NewGalleryPrefill): string {
-  return JSON.stringify(prefill ? [
-    prefill.name ?? null,
-    prefill.date ?? null,
-    prefill.location ?? null,
-    prefill.description ?? null,
-    prefill.specialTheme ?? null,
-    prefill.specialPin ?? null,
-    prefill.clienteEmail ?? null,
-    prefill.clienteNome ?? null,
-    prefill.clienteId ?? null,
-    prefill.bookingId ?? null,
-  ] : null);
+export function getNewGalleryPrefillKey(prefill?: object): string {
+  const normalized = normalizePrefillValue(
+    prefill ?? {},
+    new Set(["availableProducts"]),
+  );
+  return JSON.stringify(normalized);
 }
 
 /**
