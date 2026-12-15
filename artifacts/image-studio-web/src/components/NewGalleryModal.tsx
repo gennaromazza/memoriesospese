@@ -51,6 +51,10 @@ import {
 import { getActiveJobTypes } from "@/lib/job-types";
 import type { JobTypeFE } from "@shared/job-types";
 import { Link2 } from "lucide-react";
+import {
+  getNewGalleryPrefillKey,
+  getNewGalleryProductsKey,
+} from "@/lib/new-gallery-prefill";
 
 // Helper function to extract YouTube video ID from URL - supports multiple formats
 function extractYouTubeVideoId(url: string): string | null {
@@ -201,6 +205,8 @@ export default function NewGalleryModal({
     (prePopulate?.availableProducts &&
       prePopulate.availableProducts.length === 1) ||
     false;
+  const prePopulateKey = getNewGalleryPrefillKey(prePopulate);
+  const availableProductsKey = getNewGalleryProductsKey(prePopulate?.availableProducts);
 
   const availableThemes = getAllThemes();
 
@@ -229,7 +235,7 @@ export default function NewGalleryModal({
     setRequiredPhotoCount(0);
     setProduct(null);
     console.log("🔄 Reset completo stato per nuovo booking");
-  }, [prePopulate?.bookingId, prePopulate?.availableProducts]);
+  }, [prePopulate?.bookingId, availableProductsKey]);
 
   // Calculate total required photos from selected products
   const calculateTotalPhotos = () => {
@@ -352,7 +358,7 @@ export default function NewGalleryModal({
         console.log("🔄 ClientiIds inizializzati per booking:", currentBookingId, "valore:", prePopulate.clienteId || "(vuoto)");
       }
     }
-  }, [prePopulate, clienteIdInitialized]);
+  }, [prePopulateKey, clienteIdInitialized]);
 
   // Carica job e job types quando il modal si apre (non al mount: auth potrebbe non essere pronta)
   useEffect(() => {
