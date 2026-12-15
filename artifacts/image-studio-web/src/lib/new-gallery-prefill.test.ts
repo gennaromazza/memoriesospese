@@ -49,6 +49,32 @@ describe("new gallery prefill keys", () => {
     }));
   });
 
+  it("serializes dates by their value and treats invalid dates as absent", () => {
+    expect(getNewGalleryPrefillKey({ date: new Date("2026-01-01T00:00:00.000Z") }))
+      .not.toBe(getNewGalleryPrefillKey({ date: new Date("2026-06-01T00:00:00.000Z") }));
+    expect(getNewGalleryPrefillKey({ date: new Date(Number.NaN) }))
+      .toBe(getNewGalleryPrefillKey({}));
+  });
+
+  it("collapses empty nested objects and non-finite values", () => {
+    expect(getNewGalleryPrefillKey({ extra: {} }))
+      .toBe(getNewGalleryPrefillKey({}));
+    expect(getNewGalleryPrefillKey({ count: Number.NaN }))
+      .toBe(getNewGalleryPrefillKey({}));
+    expect(getNewGalleryPrefillKey({ count: Number.POSITIVE_INFINITY }))
+      .toBe(getNewGalleryPrefillKey({}));
+  });
+
+  it("fails clearly for circular data without rejecting shared non-circular objects", () => {
+    const shared = { label: "value" };
+    expect(() => getNewGalleryPrefillKey({ first: shared, second: shared })).not.toThrow();
+
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expect(() => getNewGalleryPrefillKey(circular))
+      .toThrowError("I dati precompilati della galleria non possono contenere riferimenti circolari.");
+  });
+
   it("keeps the product-selection key stable for equivalent recreated product arrays", () => {
     const products = [
       { prodottoId: "album", prodottoNome: "Album", prodottoNumeroFoto: 20 },
@@ -66,5 +92,19 @@ describe("new gallery prefill keys", () => {
       .not.toBe(getNewGalleryProductsKey([{ ...product, prodottoNome: "Album grande" }]));
     expect(getNewGalleryProductsKey([product]))
       .not.toBe(getNewGalleryProductsKey([{ ...product, isFromBundle: true }]));
+  });
+
+  it("normalizes missing optional product values to the same key as empty values", () => {
+    expect(getNewGalleryProductsKey([{ prodottoId: "", prodottoNome: "Album", bundleParentName: "" }]))
+      .toBe(getNewGalleryProductsKey([{ prodottoNome: "Album" }]));
+    expect(getNewGalleryProductsKey([{ prodottoNome: "Album", prodottoNumeroFoto: Number.NaN }]))
+      .toBe(getNewGalleryProductsKey([{ prodottoNome: "Album" }]));
+  });
+
+  it("keeps product ordering significant because selection uses product indexes", () => {
+    const first = { prodottoNome: "Album" };
+    const second = { prodottoNome: "Stampe" };
+    expect(getNewGalleryProductsKey([first, second]))
+      .not.toBe(getNewGalleryProductsKey([second, first]));
   });
 });

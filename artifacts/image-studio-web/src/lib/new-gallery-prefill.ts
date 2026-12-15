@@ -9,21 +9,47 @@ export interface NewGalleryProductPrefill {
 function normalizePrefillValue(
   value: unknown,
   excludedKeys?: ReadonlySet<string>,
+  ancestors = new WeakSet<object>(),
+  isRoot = false,
 ): unknown {
   if (value === undefined || value === null || value === "") return undefined;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? undefined : value.toISOString();
+  }
+  if (typeof value === "number" && !Number.isFinite(value)) return undefined;
+
   if (Array.isArray(value)) {
-    return value.map((item) => normalizePrefillValue(item) ?? null);
+    if (ancestors.has(value)) {
+      throw new TypeError("I dati precompilati della galleria non possono contenere riferimenti circolari.");
+    }
+    ancestors.add(value);
+    try {
+      return value.map((item) => normalizePrefillValue(item, undefined, ancestors) ?? null);
+    } finally {
+      ancestors.delete(value);
+    }
   }
+
   if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([key]) => !excludedKeys?.has(key))
-      .sort(([left], [right]) => left.localeCompare(right))
-      .flatMap(([key, item]) => {
-        const normalized = normalizePrefillValue(item);
-        return normalized === undefined ? [] : [[key, normalized]];
-      });
-    return Object.fromEntries(entries);
+    if (ancestors.has(value)) {
+      throw new TypeError("I dati precompilati della galleria non possono contenere riferimenti circolari.");
+    }
+    ancestors.add(value);
+    try {
+      const entries = Object.entries(value as Record<string, unknown>)
+        .filter(([key]) => !excludedKeys?.has(key))
+        .sort(([left], [right]) => left.localeCompare(right))
+        .flatMap(([key, item]) => {
+          const normalized = normalizePrefillValue(item, undefined, ancestors);
+          return normalized === undefined ? [] : [[key, normalized]];
+        });
+      if (entries.length === 0 && !isRoot) return undefined;
+      return Object.fromEntries(entries);
+    } finally {
+      ancestors.delete(value);
+    }
   }
+
   return value;
 }
 
@@ -36,6 +62,8 @@ export function getNewGalleryPrefillKey(prefill?: object): string {
   const normalized = normalizePrefillValue(
     prefill ?? {},
     new Set(["availableProducts"]),
+    new WeakSet<object>(),
+    true,
   );
   return JSON.stringify(normalized);
 }
@@ -48,10 +76,10 @@ export function getNewGalleryProductsKey(
   products?: NewGalleryProductPrefill[],
 ): string {
   return JSON.stringify((products ?? []).map((product) => [
-    product.prodottoId ?? null,
-    product.prodottoNome,
-    product.prodottoNumeroFoto ?? null,
+    normalizePrefillValue(product.prodottoId) ?? null,
+    normalizePrefillValue(product.prodottoNome) ?? null,
+    normalizePrefillValue(product.prodottoNumeroFoto) ?? null,
     product.isFromBundle ?? false,
-    product.bundleParentName ?? null,
+    normalizePrefillValue(product.bundleParentName) ?? null,
   ]));
 }
