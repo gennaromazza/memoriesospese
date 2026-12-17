@@ -226,7 +226,7 @@ async function getServiceAccountAuth() {
       scopes: ['https://www.googleapis.com/auth/calendar'],
     });
     try {
-      await auth.authorize();
+      await withCalendarRetry(() => auth.authorize());
       console.log(`✅ Google Calendar Service Account autenticato (${cand.label})`);
       cachedAuthClient = auth;
       return auth;
@@ -288,12 +288,16 @@ const CALENDAR_RETRY_DELAYS_MS = [300, 900];
 const TRANSIENT_HTTP_STATUS = new Set([429, 500, 502, 503, 504]);
 const TRANSIENT_NETWORK_CODES = new Set([
   'ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'ECONNREFUSED',
+  'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
+  'ERR_SOCKET_CONNECTION_TIMEOUT',
 ]);
+const TRANSIENT_NETWORK_MESSAGE_RE =
+  /socket hang up|client network socket disconnected before secure tls connection was established|other side closed|the operation was aborted|network timeout|request timeout/i;
 
 /**
  * Errori che vale la pena ritentare: rate limit (429, ma Google usa anche 403 con
- * reason rateLimitExceeded), errori 5xx e problemi di rete/timeout.
- * 400/401/403 (permessi)/404 sono permanenti: ritentarli non serve.
+ * reason rateLimitExceeded), errori 5xx e problemi di rete/timeout/TLS transitori.
+ * 400/401/403 (permessi)/404 e invalid_grant sono permanenti: ritentarli non serve.
  */
 export function isTransientCalendarError(err: any): boolean {
   const status = Number(err?.response?.status ?? err?.status ?? err?.code);
@@ -305,7 +309,11 @@ export function isTransientCalendarError(err: any): boolean {
     ].map((e: any) => e?.reason);
     return reasons.some((r) => r === 'rateLimitExceeded' || r === 'userRateLimitExceeded');
   }
-  return typeof err?.code === 'string' && TRANSIENT_NETWORK_CODES.has(err.code);
+  if (typeof err?.code === 'string' && TRANSIENT_NETWORK_CODES.has(err.code)) return true;
+  if (typeof err?.cause?.code === 'string' && TRANSIENT_NETWORK_CODES.has(err.cause.code)) return true;
+  if (typeof err?.message === 'string' && TRANSIENT_NETWORK_MESSAGE_RE.test(err.message)) return true;
+  if (typeof err?.cause?.message === 'string' && TRANSIENT_NETWORK_MESSAGE_RE.test(err.cause.message)) return true;
+  return false;
 }
 
 const calendarSleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
