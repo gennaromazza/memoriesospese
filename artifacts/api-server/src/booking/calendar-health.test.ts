@@ -101,6 +101,33 @@ describe('upcoming confirmed booking calendar audit', () => {
     seed({ calendarSyncPending: true });
     expect(await audit()).toMatchObject([{ reason: 'unlinked' }]);
   });
+
+  it('measures the initial sync grace window from confirmation/payment time, not original request createdAt', async () => {
+    seed({
+      calendarSyncPending: true,
+      createdAt: Timestamp.fromMillis(now - 2 * 60 * 60_000),
+      confermatail: Timestamp.fromMillis(now - 20_000),
+    });
+    expect(await audit()).toEqual([]);
+    expect(notify).not.toHaveBeenCalled();
+
+    store.seed('bookings/one', {
+      ...store.value('bookings/one'),
+      confermatail: null,
+      depositPayment: { status: 'paid', paidAt: Timestamp.fromMillis(now - 30_000) },
+    });
+    expect(await audit()).toEqual([]);
+    expect(notify).not.toHaveBeenCalled();
+
+    store.seed('bookings/one', {
+      ...store.value('bookings/one'),
+      confermatail: Timestamp.fromMillis(now - 10 * 60_000),
+      depositPayment: { status: 'paid', paidAt: Timestamp.fromMillis(now - 10 * 60_000) },
+    });
+    expect(await audit()).toMatchObject([{ id: 'one', reason: 'unlinked' }]);
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
   it('does not alert while a cancellation or reschedule is changing the calendar', async () => {
     seed({ bookingCancellation: { status: 'working' } });
     store.seed('bookings/two', { ...store.value('bookings/one'), bookingCancellation: null,

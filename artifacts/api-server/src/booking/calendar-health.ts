@@ -39,9 +39,13 @@ export async function auditConfirmedBookingCalendars(
     const start = bookingPaymentMillis(booking.dataShootingInizio);
     const end = bookingPaymentMillis(booking.dataShootingFine);
     if (start === null || start < today.toMillis() || start > through) continue;
-    // Let the initial confirmation outbox finish before flagging a new booking.
-    const created = bookingPaymentMillis(booking.createdAt);
-    if (booking.calendarSyncPending && created !== null && now - created < 5 * 60_000) continue;
+    // Let the initial confirmation outbox finish before flagging a newly confirmed booking.
+    // Approved-then-paid bookings keep the original request's createdAt (often hours earlier),
+    // so measure the grace window from confirmation/payment time rather than request creation.
+    const syncStarted = bookingPaymentMillis(booking.confermatail)
+      ?? bookingPaymentMillis(booking.depositPayment?.paidAt)
+      ?? bookingPaymentMillis(booking.createdAt);
+    if (booking.calendarSyncPending && syncStarted !== null && now - syncStarted < 5 * 60_000) continue;
     const eventId = booking.googleCalendarEventId || booking.initialCalendarEventId;
     let warning: Warning | null = eventId ? null : 'unlinked';
     if (eventId) {
