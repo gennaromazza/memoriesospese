@@ -393,7 +393,7 @@ export default function BookingsManager({
         const isDefault =
           (key === "stato" && strValue === "all") ||
           (key === "search" && strValue === "") ||
-          (key === "time" && strValue === "upcoming") ||
+          (key === "time" && strValue === "all") ||
           (key === "workflow" && strValue === "all") ||
           (key === "selection" && strValue === "all") ||
           (key === "campaign" && strValue === "active") ||
@@ -547,7 +547,7 @@ export default function BookingsManager({
       return;
     }
 
-    if (initialParamsRef.current.hasExplicitFilters || !hasSavedFilters) return;
+    if (initialParamsRef.current.campaignFromUrl !== null || !hasSavedFilters) return;
     const saved = getSavedFilters();
     if (!saved?.campaign || saved.campaign !== campaignFilter) return;
     if (isSavedCampaignPreferenceAvailable(saved.campaign, campaigns)) return;

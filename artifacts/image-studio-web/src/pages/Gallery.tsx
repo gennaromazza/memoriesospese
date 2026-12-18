@@ -1778,10 +1778,49 @@ export default function Gallery() {
     setLightboxOpen(true);
   }, []);
 
-  const closeLightbox = () => {
+  const closeLightbox = useCallback(() => {
     setLightboxOpen(false);
     setLightboxSourcePhotos(null);
-  };
+  }, []);
+
+  const handleAdminDeletePhoto = useCallback(async (photoToDelete: { id: string; name: string; originalName?: string }) => {
+    if (!isAdmin || !galleryData?.id) return;
+    try {
+      await PhotoService.deletePhoto(photoToDelete.id);
+      const newPhotoCount = Math.max(0, (galleryData.photoCount || 0) - 1);
+      await GalleryService.updateGallery(galleryData.id, { photoCount: newPhotoCount });
+
+      setLightboxSourcePhotos((prev) => prev ? prev.filter((p) => p.id !== photoToDelete.id) : prev);
+
+      toast({
+        title: "Foto eliminata",
+        description: `${photoToDelete.originalName || photoToDelete.name} è stata rimossa dalla galleria.`,
+      });
+
+      await queryClient.refetchQueries({
+        predicate: (query) => {
+          if (!Array.isArray(query.queryKey)) return false;
+          const key = query.queryKey[0];
+          return typeof key === "string" && (
+            key === "photos" ||
+            key === "gallery-photos" ||
+            key === "gallery-photos-complete" ||
+            key === "top-liked-photos" ||
+            key.includes("photo")
+          );
+        },
+      });
+      queryClient.invalidateQueries({ queryKey: ["gallery", id] });
+      queryClient.invalidateQueries({ queryKey: ["gallery", galleryData.id] });
+    } catch (error) {
+      toast({
+        title: "Errore eliminazione",
+        description: error instanceof Error ? error.message : "Impossibile eliminare la foto.",
+        variant: "destructive",
+      });
+      throw error;
+    }
+  }, [isAdmin, galleryData?.id, galleryData?.photoCount, id, toast]);
 
   // Funzione per applicare i filtri
   // ⚠️ STABILE (useCallback): GalleryFilter chiama onFilterChange dentro un
@@ -4841,6 +4880,7 @@ export default function Gallery() {
           onToggleProductAssignment: handleToggleProductAssignment,
           selectionStatus,
         } : undefined}
+        onDeletePhoto={isAdmin && activeTab === "photographer" ? handleAdminDeletePhoto : undefined}
       />
 
 

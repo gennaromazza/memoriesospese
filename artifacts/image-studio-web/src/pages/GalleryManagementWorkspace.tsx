@@ -31,6 +31,7 @@ import WeddingSeoDraftPanel from '@/components/WeddingSeoDraftPanel';
 import { isWeddingJobType } from '@/lib/wedding-seo';
 import { getDislikeSelectionSummary } from '@/lib/dislike-selection-summary';
 import { InverseSelectionFeedback } from '@/components/gallery/InverseSelectionFeedback';
+import { removePhotoFromViewer } from '@/lib/photo-viewer-state';
 import { deleteField } from 'firebase/firestore';
 
 interface UploadProgress {
@@ -199,6 +200,21 @@ export default function GalleryManagementWorkspace({ galleryIdProp, onClose, emb
   const PHOTOS_PER_PAGE = 100;
   // 🔍 Viewer HQ: lista foto correnti + indice della foto aperta (null = chiuso)
   const [photoViewer, setPhotoViewer] = useState<{ photos: any[]; index: number } | null>(null);
+  const [deletingPhotoId, setDeletingPhotoId] = useState<string | null>(null);
+  const viewerTouchStartXRef = useRef<number | null>(null);
+
+  // Precarica la foto precedente e successiva mentre l'admin sfoglia lo slide
+  useEffect(() => {
+    if (!photoViewer) return;
+    const neighbors = [photoViewer.index - 1, photoViewer.index + 1];
+    for (const idx of neighbors) {
+      const neighbor = photoViewer.photos[idx];
+      if (neighbor?.url) {
+        const img = new Image();
+        img.src = neighbor.url;
+      }
+    }
+  }, [photoViewer]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -342,6 +358,57 @@ export default function GalleryManagementWorkspace({ galleryIdProp, onClose, emb
       handleBack();
     }
   }, [isLoading, gallery, galleryId, toast, handleBack]);
+
+  // Elimina una singola foto (dalla lista o direttamente dallo slide viewer)
+  const handleDeleteSinglePhoto = useCallback(async (photo: any) => {
+    if (!photo?.id || !galleryId || deletingPhotoId) return;
+    if (!confirm(`Eliminare "${photo.name}"? Questa azione è irreversibile.`)) return;
+
+    setDeletingPhotoId(photo.id);
+    try {
+      await PhotoService.deletePhoto(photo.id);
+
+      const newPhotoCount = Math.max(0, (gallery?.photoCount || 0) - 1);
+      await GalleryService.updateGallery(galleryId, { photoCount: newPhotoCount });
+
+      setSelectedPhotos((prev) => {
+        if (!prev.has(photo.id)) return prev;
+        const next = new Set(prev);
+        next.delete(photo.id);
+        return next;
+      });
+      setPhotoViewer((prev) => removePhotoFromViewer(prev, photo.id));
+
+      toast({
+        title: '✅ Foto eliminata',
+        description: `${photo.name} è stata eliminata con successo.`,
+      });
+
+      await queryClient.refetchQueries({
+        predicate: (query) => {
+          if (!Array.isArray(query.queryKey)) return false;
+          const key = query.queryKey[0];
+          return typeof key === 'string' && (
+            key === 'photos' ||
+            key === 'gallery-photos' ||
+            key === 'guest-photos' ||
+            key === 'guestPhotos' ||
+            key === 'top-liked-photos' ||
+            key.includes('photo')
+          );
+        }
+      });
+      queryClient.invalidateQueries({ queryKey: ['gallery', galleryId] });
+    } catch (error) {
+      toast({
+        title: '❌ Errore',
+        description: error instanceof Error ? error.message : 'Errore durante l\'eliminazione',
+        variant: 'destructive',
+      });
+    } finally {
+      setDeletingPhotoId(null);
+    }
+  }, [deletingPhotoId, gallery?.photoCount, galleryId, toast]);
 
   // State + ref per bloccare drop sovrapposti durante prep+upload
   // Ref sincrono per check immediati nei rapid drops, state per re-render della UI
@@ -1438,52 +1505,14 @@ export default function GalleryManagementWorkspace({ galleryIdProp, onClose, emb
                                   size="icon"
                                   className="h-7 w-7 shrink-0 text-red-500 hover:text-red-600 hover:bg-red-50"
                                   title="Elimina foto"
-                                  onClick={async () => {
-                                    if (!confirm(`Eliminare "${photo.name}"? Questa azione è irreversibile.`)) return;
-
-                                      try {
-                                        await PhotoService.deletePhoto(photo.id);
-
-                                        // Update gallery photoCount
-                                        const newPhotoCount = Math.max(0, (gallery?.photoCount || 0) - 1);
-                                        await GalleryService.updateGallery(galleryId!, { photoCount: newPhotoCount });
-
-                                        toast({
-                                          title: '✅ Foto eliminata',
-                                          description: `${photo.name} è stata eliminata con successo.`,
-                                        });
-
-                                        // Rimuovi da selectedPhotos se presente
-                                        const newSelected = new Set(selectedPhotos);
-                                        newSelected.delete(photo.id);
-                                        setSelectedPhotos(newSelected);
-
-                                        // 🔧 FORZA REFETCH di tutte le query foto
-                                        await queryClient.refetchQueries({
-                                          predicate: (query) => {
-                                            if (!Array.isArray(query.queryKey)) return false;
-                                            const key = query.queryKey[0];
-                                            return typeof key === 'string' && (
-                                              key === 'photos' ||
-                                              key === 'gallery-photos' ||
-                                              key === 'guest-photos' ||
-                                              key === 'guestPhotos' ||
-                                              key === 'top-liked-photos' ||
-                                              key.includes('photo')
-                                            );
-                                          }
-                                        });
-                                        queryClient.invalidateQueries({ queryKey: ['gallery', galleryId] });
-                                      } catch (error) {
-                                        toast({
-                                          title: '❌ Errore',
-                                          description: error instanceof Error ? error.message : 'Errore durante l\'eliminazione',
-                                          variant: 'destructive',
-                                        });
-                                      }
-                                  }}
+                                  disabled={deletingPhotoId === photo.id}
+                                  onClick={() => handleDeleteSinglePhoto(photo)}
                                 >
-                                  <Trash2 className="w-4 h-4" />
+                                  {deletingPhotoId === photo.id ? (
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                  ) : (
+                                    <Trash2 className="w-4 h-4" />
+                                  )}
                                 </Button>
                               </div>
                             );
@@ -2162,52 +2191,108 @@ export default function GalleryManagementWorkspace({ galleryIdProp, onClose, emb
       </div>
 
       {/* 🔍 Viewer HQ foto (Carica Foto): apre l'originale solo su richiesta */}
-      <Dialog open={photoViewer !== null} onOpenChange={(open) => { if (!open) setPhotoViewer(null); }}>
+      <Dialog open={photoViewer !== null} onOpenChange={(open) => { if (!open && !deletingPhotoId) setPhotoViewer(null); }}>
         <DialogContent className="max-w-5xl" onKeyDown={(e) => {
           if (!photoViewer) return;
           if (e.key === 'ArrowLeft') setPhotoViewer(v => v && v.index > 0 ? { ...v, index: v.index - 1 } : v);
           if (e.key === 'ArrowRight') setPhotoViewer(v => v && v.index < v.photos.length - 1 ? { ...v, index: v.index + 1 } : v);
+          if (e.key === 'Delete') {
+            const current = photoViewer.photos[photoViewer.index];
+            if (current && !deletingPhotoId) {
+              e.preventDefault();
+              void handleDeleteSinglePhoto(current);
+            }
+          }
         }}>
-          {photoViewer && photoViewer.photos[photoViewer.index] && (
-            <>
-              <DialogHeader>
-                <DialogTitle className="text-base truncate pr-8">
-                  {photoViewer.photos[photoViewer.index].name}
-                </DialogTitle>
-                <DialogDescription>
-                  Foto {photoViewer.index + 1} di {photoViewer.photos.length} — usa le frecce per sfogliare
-                </DialogDescription>
-              </DialogHeader>
-              <div className="relative flex items-center justify-center bg-black/5 rounded-lg min-h-[300px]">
-                <img
-                  key={photoViewer.photos[photoViewer.index].id}
-                  src={photoViewer.photos[photoViewer.index].url}
-                  alt={photoViewer.photos[photoViewer.index].name}
-                  className="max-h-[70vh] w-auto max-w-full object-contain rounded-lg"
-                />
-                <Button
-                  variant="secondary"
-                  size="icon"
-                  className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full shadow"
-                  disabled={photoViewer.index === 0}
-                  onClick={() => setPhotoViewer(v => v && v.index > 0 ? { ...v, index: v.index - 1 } : v)}
-                  data-testid="btn-viewer-prev"
+          {photoViewer && photoViewer.photos[photoViewer.index] && (() => {
+            const currentViewerPhoto = photoViewer.photos[photoViewer.index];
+            const isDeletingCurrent = deletingPhotoId === currentViewerPhoto.id;
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle className="text-base truncate pr-8">
+                    {currentViewerPhoto.name}
+                  </DialogTitle>
+                  <DialogDescription>
+                    Foto {photoViewer.index + 1} di {photoViewer.photos.length} — usa le frecce o scorri con il dito per sfogliare
+                  </DialogDescription>
+                </DialogHeader>
+                <div
+                  className="relative flex items-center justify-center bg-black/5 rounded-lg min-h-[300px] select-none"
+                  onTouchStart={(e) => {
+                    if (e.touches.length === 1) {
+                      viewerTouchStartXRef.current = e.touches[0].clientX;
+                    }
+                  }}
+                  onTouchEnd={(e) => {
+                    const startX = viewerTouchStartXRef.current;
+                    viewerTouchStartXRef.current = null;
+                    if (startX === null || e.changedTouches.length !== 1) return;
+                    const deltaX = startX - e.changedTouches[0].clientX;
+                    if (deltaX > 50) {
+                      setPhotoViewer(v => v && v.index < v.photos.length - 1 ? { ...v, index: v.index + 1 } : v);
+                    } else if (deltaX < -50) {
+                      setPhotoViewer(v => v && v.index > 0 ? { ...v, index: v.index - 1 } : v);
+                    }
+                  }}
                 >
-                  <ChevronLeft className="w-5 h-5" />
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="icon"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full shadow"
-                  disabled={photoViewer.index >= photoViewer.photos.length - 1}
-                  onClick={() => setPhotoViewer(v => v && v.index < v.photos.length - 1 ? { ...v, index: v.index + 1 } : v)}
-                  data-testid="btn-viewer-next"
-                >
-                  <ChevronRight className="w-5 h-5" />
-                </Button>
-              </div>
-            </>
-          )}
+                  <img
+                    key={currentViewerPhoto.id}
+                    src={currentViewerPhoto.url}
+                    alt={currentViewerPhoto.name}
+                    className="max-h-[70vh] w-auto max-w-full object-contain rounded-lg"
+                    draggable={false}
+                  />
+                  <Button
+                    variant="secondary"
+                    size="icon"
+                    className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full shadow"
+                    disabled={photoViewer.index === 0 || isDeletingCurrent}
+                    onClick={() => setPhotoViewer(v => v && v.index > 0 ? { ...v, index: v.index - 1 } : v)}
+                    data-testid="btn-viewer-prev"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="icon"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full shadow"
+                    disabled={photoViewer.index >= photoViewer.photos.length - 1 || isDeletingCurrent}
+                    onClick={() => setPhotoViewer(v => v && v.index < v.photos.length - 1 ? { ...v, index: v.index + 1 } : v)}
+                    data-testid="btn-viewer-next"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </Button>
+                </div>
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <span className="text-xs text-gray-500">
+                    {typeof currentViewerPhoto.size === 'number' && currentViewerPhoto.size > 0
+                      ? `${(currentViewerPhoto.size / 1024).toFixed(0)} KB`
+                      : ''}
+                  </span>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={Boolean(deletingPhotoId)}
+                    onClick={() => handleDeleteSinglePhoto(currentViewerPhoto)}
+                    data-testid="btn-viewer-delete"
+                  >
+                    {isDeletingCurrent ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                        Eliminazione...
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 className="w-4 h-4 mr-1.5" />
+                        Elimina foto
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 

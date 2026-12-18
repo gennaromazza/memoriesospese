@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PhotoData } from "../hooks/use-gallery-data";
@@ -91,5 +91,70 @@ describe("ImageLightbox filename metadata", () => {
 
     expect(screen.getByTestId("text-photo-filename").textContent).toContain("FOTO_CLICCATA.jpg");
     expect(screen.getByTestId("text-photo-counter").textContent).toContain("1 / 2");
+  });
+});
+
+describe("ImageLightbox admin delete action", () => {
+  it("does not render the delete button when onDeletePhoto is omitted (client view)", () => {
+    render(
+      <ImageLightbox
+        isOpen
+        onClose={() => undefined}
+        photos={[photo]}
+        initialIndex={0}
+      />,
+    );
+
+    expect(screen.queryByTestId("button-delete-photo")).toBeNull();
+  });
+
+  it("asks confirmation and deletes the current photo when admin confirms", async () => {
+    const onDeletePhoto = vi.fn().mockResolvedValue(undefined);
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+
+    render(
+      <ImageLightbox
+        isOpen
+        onClose={() => undefined}
+        photos={[photo, { ...photo, id: "photo-2", originalName: "NEXT_01.jpg" }]}
+        initialIndex={0}
+        onDeletePhoto={onDeletePhoto}
+      />,
+    );
+
+    const deleteButton = screen.getByTestId("button-delete-photo");
+    fireEvent.click(deleteButton);
+    expect(onDeletePhoto).not.toHaveBeenCalled();
+
+    fireEvent.click(deleteButton);
+    await waitFor(() => expect(onDeletePhoto).toHaveBeenCalledTimes(1));
+    expect(onDeletePhoto).toHaveBeenCalledWith(photo);
+
+    confirmSpy.mockRestore();
+  });
+
+  it("closes automatically when the last photo is deleted", () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <ImageLightbox
+        isOpen
+        onClose={onClose}
+        photos={[photo]}
+        initialIndex={0}
+        onDeletePhoto={() => undefined}
+      />,
+    );
+
+    rerender(
+      <ImageLightbox
+        isOpen
+        onClose={onClose}
+        photos={[]}
+        initialIndex={0}
+        onDeletePhoto={() => undefined}
+      />,
+    );
+
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -101,4 +101,31 @@ describe('preferenze dei filtri prenotazioni', () => {
     expect(isSavedCampaignPreferenceAvailable('all', [])).toBe(true);
     expect(isCampaignFilterAvailable('all', [])).toBe(true);
   });
+
+  it('mantiene la campagna salvata anche se l’URL contiene ?time=all o un altro filtro diverso', () => {
+    saveBookingFilters(storage, {
+      campaign: 'natale-2026',
+      stato: 'all',
+      time: 'all',
+      workflow: 'all',
+      selection: 'all',
+      sortDir: 'asc',
+    });
+
+    const reopenedWithTimeAll = getInitialBookingFilters('?time=all', readSavedBookingFilters(storage));
+    expect(reopenedWithTimeAll.campaign).toBe('natale-2026');
+    expect(reopenedWithTimeAll.time).toBe('all');
+
+    const reopenedWithStatoOnly = getInitialBookingFilters('?stato=confermata', readSavedBookingFilters(storage));
+    expect(reopenedWithStatoOnly.campaign).toBe('natale-2026');
+    expect(reopenedWithStatoOnly.stato).toBe('confermata');
+  });
+
+  it('non blocca una ricerca esplicita nell’URL (?search=...) con la campagna salvata', () => {
+    saveBookingFilters(storage, { campaign: 'natale-2026' });
+
+    const reopenedWithSearch = getInitialBookingFilters('?search=rossi', readSavedBookingFilters(storage));
+    expect(reopenedWithSearch.search).toBe('rossi');
+    expect(reopenedWithSearch.campaign).toBe('all');
+  });
 });

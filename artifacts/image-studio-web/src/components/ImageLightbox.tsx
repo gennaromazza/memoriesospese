@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { PhotoData } from "../hooks/use-gallery-data";
-import { ArrowLeft, ArrowRight, Download, X, ZoomIn, ZoomOut, Maximize, Check, Plus, Minus, ChevronDown, ChevronUp, Copy } from "lucide-react";
+import { ArrowLeft, ArrowRight, Download, X, ZoomIn, ZoomOut, Maximize, Check, Plus, Minus, ChevronDown, ChevronUp, Copy, Trash2, Loader2 } from "lucide-react";
 import { useIsMobile } from "../hooks/use-mobile";
 import { useToast } from "../hooks/use-toast";
 import { imageCache } from "../lib/imageCache";
@@ -42,15 +42,17 @@ interface ImageLightboxProps {
   initialIndex: number;
   selectionInfo?: SelectionInfo;
   multiProductInfo?: MultiProductInfo;
+  onDeletePhoto?: (photo: PhotoData) => Promise<void> | void;
 }
 
-export default function ImageLightbox({ isOpen, onClose, photos, initialIndex, selectionInfo, multiProductInfo }: ImageLightboxProps) {
+export default function ImageLightbox({ isOpen, onClose, photos, initialIndex, selectionInfo, multiProductInfo, onDeletePhoto }: ImageLightboxProps) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [zoom, setZoom] = useState(1);
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [productPanelCollapsed, setProductPanelCollapsed] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   // Refs per drag con mouse
   const isDraggingRef = useRef(false);
@@ -134,6 +136,12 @@ export default function ImageLightbox({ isOpen, onClose, photos, initialIndex, s
       setCurrentIndex(Math.max(0, photos.length - 1));
     }
   }, [photos, isOpen, currentIndex]);
+
+  useEffect(() => {
+    if (isOpen && photos.length === 0) {
+      onClose();
+    }
+  }, [isOpen, photos.length, onClose]);
 
   // 🚀 Preload immagini adiacenti (±2) così la navigazione swipe/freccia è istantanea.
   // Anche la thumbnail viene precaricata come fallback rapido.
@@ -337,6 +345,21 @@ export default function ImageLightbox({ isOpen, onClose, photos, initialIndex, s
     }
   };
 
+  const handleDeleteCurrentPhoto = async () => {
+    if (!onDeletePhoto || !currentPhoto || isDeleting) return;
+    const label = currentFileName || currentPhoto.name || `Foto ${currentIndex + 1}`;
+    if (!window.confirm(`Eliminare "${label}" dalla galleria? Questa azione è irreversibile.`)) {
+      return;
+    }
+    setIsDeleting(true);
+    try {
+      await onDeletePhoto(currentPhoto);
+      resetView();
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   // ─── Render ──────────────────────────────────────────────────────────────────
   const isZoomed = zoom > 1;
   const cursorStyle = isZoomed ? (isDraggingRef.current ? 'grabbing' : 'grab') : 'default';
@@ -405,6 +428,20 @@ export default function ImageLightbox({ isOpen, onClose, photos, initialIndex, s
               title="Reset zoom (0)"
             >
               Reimposta
+            </button>
+          )}
+          {onDeletePhoto && currentPhoto && (
+            <button
+              type="button"
+              onClick={handleDeleteCurrentPhoto}
+              disabled={isDeleting}
+              className="touch-target flex items-center gap-1.5 rounded-full bg-red-600/85 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-not-allowed disabled:opacity-60"
+              aria-label="Elimina foto"
+              title="Elimina foto dalla galleria"
+              data-testid="button-delete-photo"
+            >
+              {isDeleting ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}
+              <span className="hidden sm:inline">{isDeleting ? "Eliminazione..." : "Elimina"}</span>
             </button>
           )}
           <button type="button" onClick={onClose} className="p-2 text-white hover:text-gray-300" aria-label="Chiudi">

@@ -63,29 +63,37 @@ export function getInitialBookingFilters(
   const params = new URLSearchParams(search);
   const filterKeys = ['stato', 'search', 'time', 'workflow', 'selection', 'campaign', 'campagna'];
   const hasExplicitFilters = filterKeys.some((key) => params.has(key));
-  const defaults = hasExplicitFilters ? null : savedFilters;
+  const hasExplicitSearch = Boolean(params.get('search')?.trim());
   const campaignFromUrl = params.has('campaign')
     ? params.get('campaign')
     : params.has('campagna')
       ? params.get('campagna')
       : null;
   const parsedPage = Number.parseInt(params.get('page') || '1', 10);
-  const rawTime = params.get('time') || defaults?.time;
+  const rawTime = params.get('time') || savedFilters?.time;
   const allowedTimes: BookingTimeFilter[] = [
     'all', 'upcoming', 'past', 'today', 'tomorrow', 'yesterday',
     'last-week', 'next-week', 'next-month',
   ];
 
+  // Un parametro URL sovrascrive solo il filtro che specifica, mantenendo
+  // la campagna e gli altri filtri salvati per tutto ciò che non è nell'URL
+  // (es. un segnalibro o riapertura con `?time=all` non deve azzerare la campagna salvata).
+  // Solo una ricerca esplicita nell'URL (`?search=...` senza `campaign`) cerca su tutte le campagne.
+  const resolvedCampaign = campaignFromUrl
+    || (hasExplicitSearch ? 'all' : savedFilters?.campaign)
+    || 'active';
+
   return {
-    stato: params.get('stato') || defaults?.stato || 'all',
+    stato: params.get('stato') || savedFilters?.stato || 'all',
     search: params.get('search') || '',
     time: allowedTimes.includes(rawTime as BookingTimeFilter) ? rawTime as BookingTimeFilter : 'all',
-    workflow: params.get('workflow') || defaults?.workflow || 'all',
-    selection: params.get('selection') === 'approved'
-      ? 'approved'
-      : defaults?.selection || 'all',
-    campaign: campaignFromUrl || defaults?.campaign || 'active',
-    sortDir: defaults?.sortDir === 'desc' ? 'desc' : 'asc',
+    workflow: params.get('workflow') || savedFilters?.workflow || 'all',
+    selection: params.has('selection')
+      ? (params.get('selection') === 'approved' ? 'approved' : 'all')
+      : savedFilters?.selection || 'all',
+    campaign: resolvedCampaign,
+    sortDir: savedFilters?.sortDir === 'desc' ? 'desc' : 'asc',
     page: Number.isNaN(parsedPage) || parsedPage < 1 ? 1 : parsedPage,
     hasExplicitFilters,
     campaignFromUrl,
