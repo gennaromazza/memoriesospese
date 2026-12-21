@@ -69,6 +69,7 @@ import { getOrderPhotoSummary } from "@/lib/order-photo-summary";
 import { getActiveProductCategories } from "@/lib/product-categories";
 import ProductSelector from "@/components/ProductSelector";
 import { GalleryService, type Gallery } from "@/lib/galleries";
+import { bookingGalleries } from "@/lib/booking-galleries";
 import type {
   Booking,
   Order,
@@ -614,8 +615,10 @@ export default function BookingsManager({
 
   // Query galleries per trovare gallerie create da bookings
   const { data: allGalleries = [] } = useQuery<Gallery[]>({
-    queryKey: ["galleries"],
-    queryFn: GalleryService.getAllGalleries,
+    // Chiave propria (le invalidazioni di ["galleries"] la coprono lo stesso):
+    // qui servono anche le disattivate.
+    queryKey: ["galleries", "bookings"],
+    queryFn: async () => bookingGalleries(await GalleryService.getAllGalleriesForAdmin()),
     staleTime: 3 * 60 * 1000,
   });
 
@@ -2782,6 +2785,14 @@ export default function BookingsManager({
                                                 >
                                                   {gallery.name}
                                                 </span>
+                                                {gallery.active === false && (
+                                                  <Badge
+                                                    className="bg-amber-50 text-amber-800 border-amber-200 text-xs shrink-0"
+                                                    data-testid={`badge-gallery-disabled-${gallery.code}`}
+                                                  >
+                                                    Disattivata
+                                                  </Badge>
+                                                )}
                                                 {gallery.selectionStatus ===
                                                   "completed" && (
                                                   <Badge className="bg-emerald-50 text-emerald-700 border-emerald-200 text-xs shrink-0">
@@ -2793,17 +2804,19 @@ export default function BookingsManager({
                                                 Codice: {gallery.code}
                                               </p>
                                             </div>
-                                            <ShareGalleryButton
-                                              galleryId={gallery.id}
-                                              galleryCode={gallery.code}
-                                              galleryName={gallery.name}
-                                              clientPhone={
-                                                booking.cliente?.whatsapp
-                                              }
-                                              clientName={`${booking.cliente?.nome || ""} ${booking.cliente?.cognome || ""}`.trim()}
-                                              whatsAppSent={!!(booking as any).whatsappGallerySent?.[gallery.id] || whatsAppSentMap[`${booking.id}_${gallery.id}`]}
-                                              onWhatsAppSent={() => markWhatsAppSent(booking.id, gallery.id)}
-                                            />
+                                            {gallery.active !== false && (
+                                              <ShareGalleryButton
+                                                galleryId={gallery.id}
+                                                galleryCode={gallery.code}
+                                                galleryName={gallery.name}
+                                                clientPhone={
+                                                  booking.cliente?.whatsapp
+                                                }
+                                                clientName={`${booking.cliente?.nome || ""} ${booking.cliente?.cognome || ""}`.trim()}
+                                                whatsAppSent={!!(booking as any).whatsappGallerySent?.[gallery.id] || whatsAppSentMap[`${booking.id}_${gallery.id}`]}
+                                                onWhatsAppSent={() => markWhatsAppSent(booking.id, gallery.id)}
+                                              />
+                                            )}
                                             {((booking as any).whatsappGallerySent?.[gallery.id] || whatsAppSentMap[`${booking.id}_${gallery.id}`]) && (
                                               <Badge className="bg-green-50 text-green-700 border-green-200 text-xs">
                                                 <MessageCircle className="w-3 h-3 mr-1" />
@@ -2866,7 +2879,9 @@ export default function BookingsManager({
                                       variant="outline"
                                     >
                                       <ImageIcon className="w-3 h-3 mr-1" />
-                                      Galleria Creata
+                                      {getGalleryByBookingId(booking.id)?.active === false
+                                        ? "Galleria disattivata"
+                                        : "Galleria Creata"}
                                     </Badge>
                                   )}
 
